@@ -12,6 +12,7 @@ use App\Http\Resources\WithdrawalResource;
 use App\Models\CarPart;
 use App\Models\Inbox;
 use App\Models\PaidUser;
+use App\Models\Partial;
 use App\Models\Proforma;
 use App\Models\ProformaApplication;
 use App\Models\ProformaPartPrice;
@@ -19,6 +20,7 @@ use App\Models\User;
 use App\Models\WithdrawalRequest;
 use App\Notifications\ProformaApplicationReceived;
 use App\Services\ProformaClosingService;
+use App\Services\ProformaGroupService;
 use App\Services\TelegramService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -108,8 +110,21 @@ class ShopController extends Controller
         // Brand IDs this shop handles
         $brandIds = $owner ? $owner->brands()->pluck('brands.id')->toArray() : [];
 
+        // Active Partial records for this shop — these unlock "pending" (already
+        // closed for full applications) proformas that still need specific parts filled.
+        $partialProformaIds = Partial::where('user_id', $ownerId)
+            ->where('active', true)
+            ->pluck('proforma_id')
+            ->toArray();
+
         $query = Proforma::with(['brand', 'parts', 'poster'])
-            ->whereIn('status', ['published', 'opened'])
+            ->where(function ($q) use ($partialProformaIds) {
+                $q->whereIn('status', ['published', 'opened'])
+                  ->orWhere(function ($pq) use ($partialProformaIds) {
+                      $pq->where('status', 'pending')
+                         ->whereIn('id', $partialProformaIds);
+                  });
+            })
             ->where(function ($q) use ($brandIds) {
                 if (!empty($brandIds)) {
                     $q->whereIn('car_brand_id', $brandIds);
@@ -120,24 +135,54 @@ class ShopController extends Controller
             $query->where('status', $request->status);
         }
 
+        // Exclude proformas this shop already applied to, unless they still have
+        // an active Partial record for a different group of the same proforma.
+        $appliedProformaIds = ProformaApplication::where('application_by', $ownerId)
+            ->pluck('proforma_id')
+            ->toArray();
+
+        if (!empty($appliedProformaIds)) {
+            $query->where(function ($q) use ($appliedProformaIds, $partialProformaIds) {
+                $q->whereNotIn('id', $appliedProformaIds)
+                  ->orWhereIn('id', $partialProformaIds);
+            });
+        }
+
         $proformas = $query->orderBy('created_at', 'desc')->paginate(15);
+
+        // Preload active Partial rows for the proformas on this page (grouped by proforma_id)
+        $partialsByProformaId = Partial::where('user_id', $ownerId)
+            ->where('active', true)
+            ->whereIn('proforma_id', $proformas->pluck('id'))
+            ->get()
+            ->groupBy('proforma_id');
 
         return response()->json([
             'success'    => true,
-            'data'       => $proformas->map(fn($p) => [
-                'id'              => $p->id,
-                'file_number'     => $p->file_number,
-                'status'          => $p->status,
-                'customer_name'   => $p->customer_name,
-                'brand'           => $p->brand ? ['id' => $p->brand->id, 'name' => $p->brand->name] : null,
-                'model'           => $p->model,
-                'year'            => $p->year,
-                'parts_count'     => $p->parts->count(),
-                'already_applied' => ProformaApplication::where('application_by', $ownerId)
-                    ->where('proforma_id', $p->id)->exists(),
-                'created_at'      => $p->created_at?->toIso8601String(),
-                'proforma'        => new ProformaResource($p),
-            ]),
+            'data'       => $proformas->map(function ($p) use ($ownerId, $partialsByProformaId) {
+                $myPartials = $partialsByProformaId->get($p->id, collect());
+                $isPartial  = $myPartials->isNotEmpty();
+
+                return [
+                    'id'              => $p->id,
+                    'file_number'     => $p->file_number,
+                    'status'          => $p->status,
+                    'customer_name'   => $p->customer_name,
+                    'brand'           => $p->brand ? ['id' => $p->brand->id, 'name' => $p->brand->name] : null,
+                    'model'           => $p->model,
+                    'year'            => $p->year,
+                    'parts_count'     => $p->parts->count(),
+                    'already_applied' => ProformaApplication::where('application_by', $ownerId)
+                        ->where('proforma_id', $p->id)->exists(),
+                    'is_partial'      => $isPartial,
+                    'partial_groups'  => $myPartials->map(fn($pt) => [
+                        'inbox_group'  => $pt->inbox_group,
+                        'parts_needed' => $pt->parts_needed,
+                    ])->values(),
+                    'created_at'      => $p->created_at?->toIso8601String(),
+                    'proforma'        => new ProformaResource($p),
+                ];
+            }),
             'pagination' => [
                 'current_page' => $proformas->currentPage(),
                 'last_page'    => $proformas->lastPage(),
@@ -163,15 +208,47 @@ class ShopController extends Controller
             return response()->json(['success' => false, 'message' => 'Proforma not found or no longer accepting applications.'], 404);
         }
 
-        Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
+        // This shop's active Partial records for this proforma (one per group they were invited to)
+        $myPartials = Partial::where('proforma_id', $proforma->id)
+            ->where('user_id', $ownerId)
+            ->where('active', true)
+            ->get();
 
         $alreadyApplied = ProformaApplication::where('application_by', $ownerId)
             ->where('proforma_id', $proforma->id)
             ->exists();
 
+        // Don't clear the inbox entry if this is a pending (partial-only) proforma —
+        // the shop still needs to see it in their inbox/list until they submit.
+        if ($proforma->status !== 'pending' || $myPartials->isEmpty()) {
+            Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
+        }
+
+        // For each active partial group, report which proforma_part_ids are already
+        // locked (priced by another shop in this group) so the mobile UI can grey them out.
+        $partialGroups = $myPartials->map(function ($pt) use ($proforma) {
+            $lockedPartIds = ProformaPartPrice::where('proforma_id', $proforma->id)
+                ->where('inbox_group', $pt->inbox_group)
+                ->whereNotNull('proforma_part_id')
+                ->where(function ($q) {
+                    $q->where('unit_price', '>', 0)
+                      ->orWhere('price_is_encrypted', true);
+                })
+                ->pluck('proforma_part_id')
+                ->values();
+
+            return [
+                'inbox_group'     => $pt->inbox_group,
+                'parts_needed'    => $pt->parts_needed,
+                'locked_part_ids' => $lockedPartIds,
+            ];
+        })->values();
+
         return response()->json([
             'success'         => true,
             'already_applied' => $alreadyApplied,
+            'is_partial'      => $myPartials->isNotEmpty(),
+            'partial_groups'  => $partialGroups,
             'data'            => [
                 'proforma' => new ProformaResource($proforma),
                 'parts'    => PartResource::collection($proforma->parts),
@@ -181,10 +258,15 @@ class ShopController extends Controller
 
     // =========================================================================
     // POST /api/v1/shop/proformas/{id}/apply
-    // Submit a per-part price quote for a proforma.
+    // Submit a per-part price quote for a proforma. Supports collaborative
+    // "partial" filling: when a proforma requires multiple shop slots (groups)
+    // and one shop can't price every part, the remaining parts are broadcast
+    // to other eligible shops (see ProformaGroupService / Partial model).
     //
     // Payload:
     //   {
+    //     "application_mode": "auto" | "full" | "partial",   // optional, default "auto"
+    //     "assigned_group": 2,                                // required when application_mode="partial"
     //     "discount": 5,
     //     "parts": [
     //       { "proforma_part_id": 1, "unit_price": 1200 },
@@ -212,12 +294,21 @@ class ShopController extends Controller
                     return response()->json(['success' => false, 'message' => 'Proforma not found or no longer accepting applications.'], 404);
                 }
 
-                // Duplicate guard
+                $requiredShops   = (int) ($proforma->required_number_of_shops ?? 0);
+                $requiredGarages = (int) ($proforma->required_number_of_garages ?? 0);
+                $isEteraChereta  = ($requiredShops + $requiredGarages) === 0;
+
+                // Duplicate guard — a second application is only allowed if the shop
+                // currently has an active Partial record (filling a different group).
                 $alreadyApplied = ProformaApplication::where('application_by', $ownerId)
                     ->where('proforma_id', $proforma->id)
                     ->exists();
+                $hasActivePartial = Partial::where('proforma_id', $proforma->id)
+                    ->where('user_id', $ownerId)
+                    ->where('active', true)
+                    ->exists();
 
-                if ($alreadyApplied) {
+                if ($alreadyApplied && !$hasActivePartial) {
                     return response()->json(['success' => false, 'message' => 'You have already applied to this proforma.'], 422);
                 }
 
@@ -236,7 +327,70 @@ class ShopController extends Controller
                     ], 422);
                 }
 
-                $partsProcessed = 0;
+                // ── Group / partial resolution (plain path only — encrypted quotes are
+                //    all-or-nothing and always take a fresh full slot) ──────────────
+                $groupService          = new ProformaGroupService();
+                $isPartialApplication  = false;
+                $inboxGroup            = null;
+
+                if ($requiredShops > 0 && !$isEncrypted) {
+                    $applicationMode = $request->input('application_mode', 'auto');
+                    $requestedGroup  = $request->integer('assigned_group');
+
+                    if ($applicationMode === 'full') {
+                        $inboxGroup = $groupService->autoAssignGroup($proforma);
+                        if ($inboxGroup === null) {
+                            return response()->json([
+                                'success' => false,
+                                'message' => 'No empty proforma slot is available. Please use one of the partial proforma cards.',
+                            ], 422);
+                        }
+                    } elseif ($applicationMode === 'partial') {
+                        $ownPartial = Partial::where('proforma_id', $proforma->id)
+                            ->where('user_id', $ownerId)
+                            ->where('inbox_group', $requestedGroup)
+                            ->where('active', true)
+                            ->first();
+
+                        if (!$ownPartial) {
+                            return response()->json(['success' => false, 'message' => 'This partial proforma is no longer available.'], 422);
+                        }
+
+                        $inboxGroup           = $ownPartial->inbox_group;
+                        $isPartialApplication = true;
+                    } else {
+                        // auto: prefer own inbox group, else active partial, else a fresh empty slot
+                        $ownInbox   = $proforma->inboxes()->where('user_id', $ownerId)->first();
+                        $inboxGroup = $ownInbox?->inbox_group;
+
+                        $ownPartial = Partial::where('proforma_id', $proforma->id)
+                            ->where('user_id', $ownerId)
+                            ->where('active', true)
+                            ->first();
+
+                        if ($ownPartial) {
+                            $inboxGroup           = $ownPartial->inbox_group;
+                            $isPartialApplication = true;
+                        } elseif ($inboxGroup === null) {
+                            $inboxGroup = $groupService->autoAssignGroup($proforma);
+
+                            if ($inboxGroup === null) {
+                                return response()->json([
+                                    'success' => false,
+                                    'message' => 'All available slots are currently being filled. You may receive a notification if additional pricing is needed.',
+                                ], 422);
+                            }
+                        }
+                    }
+                }
+
+                // priceGroup is null for non-group proformas (required_number_of_shops = 0)
+                // to avoid colliding with the unique constraint on proforma_part_prices.
+                $priceGroup = ($requiredShops > 0 && !$isEncrypted) ? $inboxGroup : null;
+
+                $partsProcessed   = 0;
+                $filledPartsCount = 0;
+                $totalPartsCount  = $proforma->parts()->count();
 
                 if ($isEncrypted) {
                     // Encrypted path — validate encrypted fields only
@@ -258,6 +412,10 @@ class ShopController extends Controller
                         'discount'          => $discount,
                         'encrypted_amount'  => $request->encrypted_amount,
                         'amount_is_encrypted' => true,
+                        'inbox_group'       => $inboxGroup,
+                        'filled_parts_count'=> $totalPartsCount,
+                        'total_parts_count' => $totalPartsCount,
+                        'is_partial'        => false,
                     ];
 
                     $application = ProformaApplication::create($appData);
@@ -286,13 +444,25 @@ class ShopController extends Controller
                     ]);
 
                     $discount = (float) ($validated['discount'] ?? 0);
-
-                    // Build a lookup: proforma_part_id => unit_price
                     $priceMap = collect($validated['parts'])->keyBy('proforma_part_id');
 
-                    // Calculate total using the proforma's own quantity per part
+                    // Parts already priced by another shop in this group must be skipped
+                    // (locked) — prevents double-pricing and unique constraint violations.
+                    $lockedPartIds = ($priceGroup !== null)
+                        ? ProformaPartPrice::where('proforma_id', $proforma->id)
+                            ->where('inbox_group', $priceGroup)
+                            ->whereNotNull('proforma_part_id')
+                            ->where(function ($q) {
+                                $q->where('unit_price', '>', 0)
+                                  ->orWhere('price_is_encrypted', true);
+                            })
+                            ->pluck('proforma_part_id')
+                            ->toArray()
+                        : [];
+
                     $totalAmount = 0;
                     foreach ($proforma->parts as $part) {
+                        if (in_array($part->id, $lockedPartIds)) continue;
                         $unitPrice = (float) ($priceMap[$part->id]['unit_price'] ?? 0);
                         if ($unitPrice > 0) {
                             $totalAmount += $unitPrice * ($part->quantity ?? 1);
@@ -308,41 +478,63 @@ class ShopController extends Controller
                         'from'           => 'shop',
                         'amount'         => $finalAmount,
                         'discount'       => $discount,
+                        'inbox_group'    => $inboxGroup,
                     ]);
-                }
 
-                // Save per-part price rows (plain path only — encrypted path has no individual prices)
-                if (!$isEncrypted) {
+                    // Save per-part price rows, skipping locked parts and blank/zero entries.
                     foreach ($proforma->parts as $part) {
+                        if (in_array($part->id, $lockedPartIds)) continue;
+
                         $unitPrice = (float) ($priceMap[$part->id]['unit_price'] ?? 0);
-                        if ($unitPrice > 0) {
-                            $quantity  = $part->quantity ?? 1;
-                            $carPartId = CarPart::firstOrCreate(
-                                ['name'      => $part->component ?: ($part->number ?: ('Part-' . $part->id))],
-                                ['component' => $part->component ?: 'Mechanical Parts']
-                            )->id;
+                        if ($unitPrice <= 0) continue;
 
-                            $application->prices()->create([
-                                'car_part_id'      => $carPartId,
-                                'proforma_part_id' => $part->id,
-                                'quantity'         => $quantity,
-                                'unit_price'       => $unitPrice,
-                                'part_total'       => $unitPrice * $quantity,
-                            ]);
+                        $quantity  = $part->quantity ?? 1;
+                        $carPartId = CarPart::firstOrCreate(
+                            ['name' => 'ppart_' . $part->id],
+                            ['component' => $part->component ?: 'Mechanical Parts']
+                        )->id;
 
-                            $partsProcessed++;
-                        }
+                        $application->prices()->create([
+                            'car_part_id'      => $carPartId,
+                            'proforma_part_id' => $part->id,
+                            'proforma_id'      => $proforma->id,
+                            'inbox_group'      => $priceGroup,
+                            'quantity'         => $quantity,
+                            'unit_price'       => $unitPrice,
+                            'part_total'       => $unitPrice * $quantity,
+                        ]);
+
+                        $partsProcessed++;
+                        $filledPartsCount++;
+                    }
+
+                    $application->update([
+                        'filled_parts_count' => $filledPartsCount,
+                        'total_parts_count'  => $totalPartsCount,
+                        'is_partial'         => $filledPartsCount < $totalPartsCount,
+                    ]);
+
+                    // If this group is now fully priced, close it off: remove any remaining
+                    // inbox invites for the group and deactivate its Partial broadcasts.
+                    if ($inboxGroup !== null && $groupService->isGroupComplete($proforma, $inboxGroup)) {
+                        $proforma->inboxes()
+                            ->whereIn('source', ['insurance', 'admin'])
+                            ->where('inbox_group', $inboxGroup)
+                            ->whereHas('user', fn ($q) => $q->where('role', 'shop'))
+                            ->delete();
+                        Partial::deactivateGroup($proforma->id, $inboxGroup);
                     }
                 }
 
-                // Clear shop's inbox entry for this proforma
+                // Clear this shop's own inbox entry for the proforma
                 Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
 
+                // One-submission rule: clear any remaining Partial records for this shop
+                Partial::clearForUser($proforma->id, $ownerId);
+
                 // Progress counts for notification content
-                $requiredShops   = (int) ($proforma->required_number_of_shops ?? 0);
-                $requiredGarages = (int) ($proforma->required_number_of_garages ?? 0);
-                $totalRequired   = $requiredShops + $requiredGarages;
-                $currentCount    = $proforma->applications()->count();
+                $totalRequired = $requiredShops + $requiredGarages;
+                $currentCount  = $proforma->applications()->count();
 
                 // Telegram notification to poster
                 try {
@@ -368,26 +560,41 @@ class ShopController extends Controller
                     );
                 }
 
-                // Auto-close via ProformaClosingService if all slots are filled.
-                // Both garage AND shop quotas must be met — this shop submission may be
-                // the last shop slot, but garages may not be2 done yet (e.g. insurance proforma).
-                $isEteraChereta = ($requiredGarages + $requiredShops) === 0;
-                if (!$isEteraChereta) {
-                    $garageCount = $proforma->applications()->where('from', 'garage')->count();
-                    $shopCount   = $proforma->applications()->where('from', 'shop')->count();
-                    $garageMet   = $requiredGarages === 0 || $garageCount >= $requiredGarages;
-                    $shopMet     = $requiredShops   === 0 || $shopCount   >= $requiredShops;
+                // Auto-close: for group-based shop proformas, "shop requirement met" means
+                // enough GROUPS are fully priced (not just enough application rows).
+                $garageCount = $proforma->applications()->where('from', 'garage')->count();
+                $garageRequirementMet = $requiredGarages === 0 || $garageCount >= $requiredGarages;
 
-                    if ($garageMet && $shopMet) {
-                        (new ProformaClosingService())->closeProforma($proforma, $ownerId);
-                    }
+                if ($requiredShops > 0 && !$isEteraChereta && !$isEncrypted) {
+                    $completePriceGroups = $totalPartsCount > 0
+                        ? ProformaPartPrice::where('proforma_id', $proforma->id)
+                            ->whereNotNull('inbox_group')
+                            ->select('inbox_group')
+                            ->groupBy('inbox_group')
+                            ->havingRaw('COUNT(DISTINCT proforma_part_id) >= ?', [$totalPartsCount])
+                            ->pluck('inbox_group')
+                        : collect();
+                    $shopRequirementMet = $completePriceGroups->count() >= $requiredShops;
+                } else {
+                    $shopCount = $proforma->applications()->where('from', 'shop')->count();
+                    $shopRequirementMet = $requiredShops === 0 || $shopCount >= $requiredShops;
+                }
+
+                if (!$isEteraChereta && $garageRequirementMet && $shopRequirementMet) {
+                    (new ProformaClosingService())->closeProforma($proforma, $ownerId);
+                } elseif (!$isEncrypted && $inboxGroup !== null && !$groupService->isGroupComplete($proforma, $inboxGroup)) {
+                    // This group was only partially filled and no other shop is inboxed for
+                    // it anymore — broadcast the remaining parts to other eligible shops.
+                    $groupService->checkAndTriggerPartials($proforma, $inboxGroup);
                 }
 
                 Log::info('Shop apply proforma: completed', [
-                    'proforma_id'    => $proforma->id,
-                    'application_id' => $application->id,
-                    'parts_saved'    => $partsProcessed,
-                    'final_amount'   => $finalAmount,
+                    'proforma_id'      => $proforma->id,
+                    'application_id'   => $application->id,
+                    'parts_saved'      => $partsProcessed,
+                    'final_amount'     => $finalAmount,
+                    'inbox_group'      => $inboxGroup,
+                    'is_partial'       => $isPartialApplication,
                 ]);
 
                 return response()->json([
@@ -399,6 +606,8 @@ class ShopController extends Controller
                         'amount_is_encrypted' => $isEncrypted,
                         'discount'            => $discount,
                         'parts_processed'     => $partsProcessed,
+                        'inbox_group'         => $inboxGroup,
+                        'is_partial'          => $isPartialApplication,
                         'proforma_status'     => $proforma->fresh()->status,
                     ],
                 ], 201);
