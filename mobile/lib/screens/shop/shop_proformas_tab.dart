@@ -189,6 +189,12 @@ class _ProformaCard extends StatelessWidget {
         ?? '—';
     final partsCount = (item['parts_count'] as num?)?.toInt() ?? 0;
     final alreadyApplied = item['already_applied'] == true;
+    final isPartial = item['is_partial'] == true;
+    final partialGroups = (item['partial_groups'] as List? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    final totalPartsNeeded = partialGroups.fold<int>(
+        0, (sum, g) => sum + ((g['parts_needed'] as num?)?.toInt() ?? 0));
     final status = item['status']?.toString() ?? proforma['status']?.toString() ?? '';
     final dateStr = item['created_at']?.toString() ?? proforma['created_at']?.toString() ?? '';
     DateTime? dt;
@@ -203,19 +209,25 @@ class _ProformaCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: GestureDetector(
-        onTap: alreadyApplied ? null : onTap,
+        onTap: alreadyApplied && !isPartial ? null : onTap,
         child: EteraCard(
           child: Row(children: [
             Container(
               width: 42, height: 42,
               decoration: BoxDecoration(
-                color: statusColor.withValues(alpha: 0.1),
+                color: isPartial
+                    ? Colors.orange.withValues(alpha: 0.12)
+                    : statusColor.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(
-                alreadyApplied ? Icons.check_circle_outline : Icons.description_outlined,
+                isPartial
+                    ? Icons.layers_outlined
+                    : alreadyApplied ? Icons.check_circle_outline : Icons.description_outlined,
                 size: 20,
-                color: alreadyApplied ? EteraTheme.green : statusColor,
+                color: isPartial
+                    ? Colors.orange
+                    : alreadyApplied ? EteraTheme.green : statusColor,
               ),
             ),
             const SizedBox(width: 12),
@@ -239,7 +251,23 @@ class _ProformaCard extends StatelessWidget {
                 Text('#$fileNum',
                     style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted)),
               const SizedBox(height: 4),
-              if (alreadyApplied)
+              if (isPartial)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    totalPartsNeeded > 0
+                        ? 'Partial • $totalPartsNeeded needed'
+                        : 'Partial',
+                    style: const TextStyle(fontSize: 10, color: Colors.orange,
+                        fontWeight: FontWeight.w600),
+                  ),
+                )
+              else if (alreadyApplied)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
