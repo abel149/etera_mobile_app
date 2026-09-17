@@ -263,7 +263,7 @@ class ShopController extends Controller
     // and one shop can't price every part, the remaining parts are broadcast
     // to other eligible shops (see ProformaGroupService / Partial model).
     //
-    // Payload:
+    // Payload (plain):
     //   {
     //     "application_mode": "auto" | "full" | "partial",   // optional, default "auto"
     //     "assigned_group": 2,                                // required when application_mode="partial"
@@ -274,8 +274,30 @@ class ShopController extends Controller
     //     ]
     //   }
     //
+    // Payload (per-part encrypted — for insurance proformas with group slots):
+    //   {
+    //     "application_mode": "auto" | "full" | "partial",
+    //     "assigned_group": 2,
+    //     "discount": 5,
+    //     "prices_encrypted": true,
+    //     "parts": [
+    //       { "proforma_part_id": 1, "encrypted_unit_price": "<base64 RSA-OAEP>" },
+    //       { "proforma_part_id": 2, "encrypted_unit_price": "<base64 RSA-OAEP>" }
+    //     ],
+    //     "encrypted_aes_key": "...",   // optional, for PDF
+    //     "encrypted_pdf": "..."        // optional, base64
+    //   }
+    //
+    // Payload (legacy single-amount encrypted — non-group insurance proformas):
+    //   {
+    //     "prices_encrypted": true,
+    //     "encrypted_amount": "<base64 RSA-OAEP>",
+    //     "discount": 5
+    //   }
+    //
     // Quantity is taken from the proforma part itself (not from the client).
-    // Amount is auto-calculated server-side: sum(unit_price * part.quantity) - discount%.
+    // Amount is auto-calculated server-side for plain submissions; for encrypted
+    // submissions the plaintext amount is hidden from the server.
     // =========================================================================
     public function applyProforma(Request $request, $id)
     {
@@ -327,13 +349,16 @@ class ShopController extends Controller
                     ], 422);
                 }
 
-                // ── Group / partial resolution (plain path only — encrypted quotes are
-                //    all-or-nothing and always take a fresh full slot) ──────────────
+                // ── Group / partial resolution ─────────────────────────────────────
+                // Runs for both plain and per-part encrypted submissions when the
+                // proforma requires multiple shop slots. The legacy single-amount
+                // encrypted path (no `parts` array) skips this and takes no group.
                 $groupService          = new ProformaGroupService();
                 $isPartialApplication  = false;
                 $inboxGroup            = null;
+                $hasEncryptedParts     = $isEncrypted && is_iterable($request->input('parts'));
 
-                if ($requiredShops > 0 && !$isEncrypted) {
+                if ($requiredShops > 0 && (!$isEncrypted || $hasEncryptedParts)) {
                     $applicationMode = $request->input('application_mode', 'auto');
                     $requestedGroup  = $request->integer('assigned_group');
 
@@ -386,52 +411,168 @@ class ShopController extends Controller
 
                 // priceGroup is null for non-group proformas (required_number_of_shops = 0)
                 // to avoid colliding with the unique constraint on proforma_part_prices.
-                $priceGroup = ($requiredShops > 0 && !$isEncrypted) ? $inboxGroup : null;
+                // The legacy single-amount encrypted path (no `parts`) also gets null
+                // since it doesn't write per-part rows.
+                $priceGroup = ($requiredShops > 0 && (!$isEncrypted || $hasEncryptedParts))
+                    ? $inboxGroup
+                    : null;
 
                 $partsProcessed   = 0;
                 $filledPartsCount = 0;
                 $totalPartsCount  = $proforma->parts()->count();
 
                 if ($isEncrypted) {
-                    // Encrypted path — validate encrypted fields only
-                    $request->validate([
-                        'encrypted_amount'  => ['required', 'string'],
-                        'encrypted_aes_key' => ['nullable', 'string'],
-                        'encrypted_pdf'     => ['nullable', 'string'],
-                        'discount'          => ['nullable', 'numeric', 'min:0', 'max:100'],
-                    ]);
-
-                    $discount    = (float) ($request->discount ?? 0);
-                    $finalAmount = 0; // Hidden — actual amount is inside encrypted_amount
-
-                    $appData = [
-                        'proforma_id'       => $proforma->id,
-                        'application_by'    => $ownerId,
-                        'from'              => 'shop',
-                        'amount'            => $finalAmount,
-                        'discount'          => $discount,
-                        'encrypted_amount'  => $request->encrypted_amount,
-                        'amount_is_encrypted' => true,
-                        'inbox_group'       => $inboxGroup,
-                        'filled_parts_count'=> $totalPartsCount,
-                        'total_parts_count' => $totalPartsCount,
-                        'is_partial'        => false,
-                    ];
-
-                    $application = ProformaApplication::create($appData);
-
-                    // Attach encrypted PDF if provided
-                    if ($request->filled('encrypted_pdf')) {
-                        $encBytes = base64_decode($request->encrypted_pdf);
-                        $path     = 'encrypted-pdfs/' . $proforma->id . '-' . $ownerId . '-' . time() . '.enc';
-                        \Illuminate\Support\Facades\Storage::put($path, $encBytes);
-
-                        \App\Models\ApplicationPdf::create([
-                            'application_id'    => $application->id,
-                            'path'              => $path,
-                            'storage_type'      => 'encrypted',
-                            'encrypted_aes_key' => $request->encrypted_aes_key,
+                    if ($hasEncryptedParts) {
+                        // ── Per-part encrypted path (group / partial aware) ────────────
+                        // Each part's unit price is RSA-OAEP encrypted with the insurance
+                        // public key. The server stores the ciphertexts and never sees the
+                        // plaintext prices. Group locking, partial tracking, and broadcast
+                        // logic mirror the plain path.
+                        $validated = $request->validate([
+                            'parts'                          => ['required', 'array', 'min:1'],
+                            'parts.*.proforma_part_id'        => ['required', 'integer', 'exists:proforma_part,id'],
+                            'parts.*.encrypted_unit_price'    => ['required', 'string'],
+                            'parts.*.encrypted_part_total'    => ['nullable', 'string'],
+                            'discount'                        => ['nullable', 'numeric', 'min:0', 'max:100'],
+                            'encrypted_aes_key'               => ['nullable', 'string'],
+                            'encrypted_pdf'                   => ['nullable', 'string'],
                         ]);
+
+                        $discount = (float) ($validated['discount'] ?? 0);
+                        $priceMap = collect($validated['parts'])->keyBy('proforma_part_id');
+
+                        // Locked parts already priced by another shop in this group.
+                        $lockedPartIds = ($priceGroup !== null)
+                            ? ProformaPartPrice::where('proforma_id', $proforma->id)
+                                ->where('inbox_group', $priceGroup)
+                                ->whereNotNull('proforma_part_id')
+                                ->where(function ($q) {
+                                    $q->where('unit_price', '>', 0)
+                                      ->orWhere('price_is_encrypted', true);
+                                })
+                                ->pluck('proforma_part_id')
+                                ->toArray()
+                            : [];
+
+                        // Encrypted total is opaque to the server — we store a single
+                        // encrypted_amount on the application only if the client provided
+                        // one; otherwise it stays null (per-part encrypted only).
+                        $appEncryptedAmount = $request->filled('encrypted_amount')
+                            ? $request->input('encrypted_amount')
+                            : null;
+
+                        $application = ProformaApplication::create([
+                            'proforma_id'         => $proforma->id,
+                            'application_by'      => $ownerId,
+                            'from'                => 'shop',
+                            'amount'              => 0, // hidden
+                            'discount'            => $discount,
+                            'encrypted_amount'    => $appEncryptedAmount,
+                            'amount_is_encrypted' => true,
+                            'inbox_group'         => $inboxGroup,
+                        ]);
+
+                        foreach ($proforma->parts as $part) {
+                            if (in_array($part->id, $lockedPartIds)) continue;
+
+                            $entry = $priceMap->get($part->id);
+                            if (!$entry || empty($entry['encrypted_unit_price'])) continue;
+
+                            $quantity  = $part->quantity ?? 1;
+                            $carPartId = CarPart::firstOrCreate(
+                                ['name' => 'ppart_' . $part->id],
+                                ['component' => $part->component ?: 'Mechanical Parts']
+                            )->id;
+
+                            $application->prices()->create([
+                                'car_part_id'          => $carPartId,
+                                'proforma_part_id'     => $part->id,
+                                'proforma_id'          => $proforma->id,
+                                'inbox_group'          => $priceGroup,
+                                'quantity'             => $quantity,
+                                'unit_price'           => 0, // hidden
+                                'part_total'           => 0, // hidden
+                                'encrypted_unit_price' => $entry['encrypted_unit_price'],
+                                'encrypted_part_total' => $entry['encrypted_part_total'] ?? null,
+                                'price_is_encrypted'   => true,
+                            ]);
+
+                            $partsProcessed++;
+                            $filledPartsCount++;
+                        }
+
+                        $application->update([
+                            'filled_parts_count' => $filledPartsCount,
+                            'total_parts_count'  => $totalPartsCount,
+                            'is_partial'         => $filledPartsCount < $totalPartsCount,
+                        ]);
+
+                        // Attach encrypted PDF if provided
+                        if ($request->filled('encrypted_pdf')) {
+                            $encBytes = base64_decode($request->encrypted_pdf);
+                            $path     = 'encrypted-pdfs/' . $proforma->id . '-' . $ownerId . '-' . time() . '.enc';
+                            \Illuminate\Support\Facades\Storage::put($path, $encBytes);
+
+                            \App\Models\ApplicationPdf::create([
+                                'application_id'    => $application->id,
+                                'path'              => $path,
+                                'storage_type'      => 'encrypted',
+                                'encrypted_aes_key' => $request->encrypted_aes_key,
+                            ]);
+                        }
+
+                        // If this group is now fully priced, close it off.
+                        if ($inboxGroup !== null && $groupService->isGroupComplete($proforma, $inboxGroup)) {
+                            $proforma->inboxes()
+                                ->whereIn('source', ['insurance', 'admin'])
+                                ->where('inbox_group', $inboxGroup)
+                                ->whereHas('user', fn ($q) => $q->where('role', 'shop'))
+                                ->delete();
+                            Partial::deactivateGroup($proforma->id, $inboxGroup);
+                        }
+
+                        $finalAmount = 0; // hidden
+                    } else {
+                        // ── Legacy single-amount encrypted path (all-or-nothing) ───────
+                        $request->validate([
+                            'encrypted_amount'  => ['required', 'string'],
+                            'encrypted_aes_key' => ['nullable', 'string'],
+                            'encrypted_pdf'     => ['nullable', 'string'],
+                            'discount'          => ['nullable', 'numeric', 'min:0', 'max:100'],
+                        ]);
+
+                        $discount    = (float) ($request->discount ?? 0);
+                        $finalAmount = 0; // Hidden — actual amount is inside encrypted_amount
+
+                        $appData = [
+                            'proforma_id'       => $proforma->id,
+                            'application_by'    => $ownerId,
+                            'from'              => 'shop',
+                            'amount'            => $finalAmount,
+                            'discount'          => $discount,
+                            'encrypted_amount'  => $request->encrypted_amount,
+                            'amount_is_encrypted' => true,
+                            'inbox_group'       => $inboxGroup,
+                            'filled_parts_count'=> $totalPartsCount,
+                            'total_parts_count' => $totalPartsCount,
+                            'is_partial'        => false,
+                        ];
+
+                        $application = ProformaApplication::create($appData);
+
+                        // Attach encrypted PDF if provided
+                        if ($request->filled('encrypted_pdf')) {
+                            $encBytes = base64_decode($request->encrypted_pdf);
+                            $path     = 'encrypted-pdfs/' . $proforma->id . '-' . $ownerId . '-' . time() . '.enc';
+                            \Illuminate\Support\Facades\Storage::put($path, $encBytes);
+
+                            \App\Models\ApplicationPdf::create([
+                                'application_id'    => $application->id,
+                                'path'              => $path,
+                                'storage_type'      => 'encrypted',
+                                'encrypted_aes_key' => $request->encrypted_aes_key,
+                            ]);
+                        }
                     }
 
                 } else {
@@ -562,10 +703,15 @@ class ShopController extends Controller
 
                 // Auto-close: for group-based shop proformas, "shop requirement met" means
                 // enough GROUPS are fully priced (not just enough application rows).
+                // Applies to plain AND per-part encrypted submissions — the legacy
+                // single-amount encrypted path has no per-part rows so it falls through
+                // to the application-count branch.
                 $garageCount = $proforma->applications()->where('from', 'garage')->count();
                 $garageRequirementMet = $requiredGarages === 0 || $garageCount >= $requiredGarages;
 
-                if ($requiredShops > 0 && !$isEteraChereta && !$isEncrypted) {
+                $useGroupClosing = $requiredShops > 0 && !$isEteraChereta && (!$isEncrypted || $hasEncryptedParts);
+
+                if ($useGroupClosing) {
                     $completePriceGroups = $totalPartsCount > 0
                         ? ProformaPartPrice::where('proforma_id', $proforma->id)
                             ->whereNotNull('inbox_group')
@@ -582,7 +728,7 @@ class ShopController extends Controller
 
                 if (!$isEteraChereta && $garageRequirementMet && $shopRequirementMet) {
                     (new ProformaClosingService())->closeProforma($proforma, $ownerId);
-                } elseif (!$isEncrypted && $inboxGroup !== null && !$groupService->isGroupComplete($proforma, $inboxGroup)) {
+                } elseif ((!$isEncrypted || $hasEncryptedParts) && $inboxGroup !== null && !$groupService->isGroupComplete($proforma, $inboxGroup)) {
                     // This group was only partially filled and no other shop is inboxed for
                     // it anymore — broadcast the remaining parts to other eligible shops.
                     $groupService->checkAndTriggerPartials($proforma, $inboxGroup);
