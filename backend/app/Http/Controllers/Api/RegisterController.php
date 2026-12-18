@@ -158,7 +158,7 @@ class RegisterController extends Controller
                 'location'     => $request->location,
                 'email'        => $request->filled('email') ? $request->email : null,
                 'password'     => Hash::make($request->password),
-                'role'         => 'others',
+                'role'         => 'individual',
                 'approved'     => true,
                 'balance'      => 0,
             ]);
