@@ -91,7 +91,6 @@ class User extends Authenticatable
         'file_quota',
         'commission_per_file',
         'employee_type',
-        'telegram_chat_id',
         'public_key',
         'encrypted_private_key',
         'key_iv',

@@ -10,7 +10,6 @@ use App\Services\SendToOwnerNotificationService;
 use App\Services\InboxNotificationService;
 use App\Notifications\ProformaFloatedNotification;
 use App\Notifications\ProformaRejectedNotification;
-use App\Services\TelegramService;
 use App\Events\ProformaStatusChanged;
 use App\Events\NotificationSent;
 use Illuminate\Support\Facades\DB;
@@ -236,10 +235,6 @@ class AdminController extends Controller
         $proforma->update(['status' => 'published', 'processed_by' => auth()->id()]);
 
         try {
-            $poster = \App\Models\User::find($proforma->poster_id);
-            if ($poster && $poster->telegram_chat_id) {
-                (new \App\Services\TelegramService())->sendProformaFloatedNotification($poster->telegram_chat_id, $poster);
-            }
             \App\Models\ProformaActivityLog::create([
                 'proforma_id' => $proforma->id,
                 'user_id'     => auth()->id(),
@@ -266,14 +261,10 @@ class AdminController extends Controller
         $proforma = Proforma::findOrFail($id);
         $proforma->update(['status' => 'closed']);
 
-        // Notify poster via database + Telegram
+        // Notify poster via database
         try {
             if ($proforma->poster) {
                 $proforma->poster->notify(new \App\Notifications\ProformaSentToOwnerNotification($proforma));
-
-                if (!empty($proforma->poster->telegram_chat_id)) {
-                    (new TelegramService())->sendClosedNotification($proforma->poster->telegram_chat_id, $proforma);
-                }
 
                 // Broadcast close event
                 event(new ProformaStatusChanged($proforma, 'closed', $proforma->poster_id));
@@ -286,18 +277,6 @@ class AdminController extends Controller
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send close notification', ['error' => $e->getMessage()]);
-        }
-
-        // Notify the admin who floated this proforma via Telegram
-        try {
-            if ($proforma->processedBy && !empty($proforma->processedBy->telegram_chat_id)) {
-                (new TelegramService())->sendFloaterClosedNotification(
-                    $proforma->processedBy->telegram_chat_id,
-                    $proforma
-                );
-            }
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Failed to send floater close notification', ['error' => $e->getMessage()]);
         }
 
         return response()->json(['success' => true, 'message' => 'Proforma closed successfully']);

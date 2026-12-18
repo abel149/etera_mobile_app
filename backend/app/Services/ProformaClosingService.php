@@ -12,7 +12,6 @@ use App\Notifications\ProformaClosed;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\DB;
-use App\Services\TelegramService;
 
 class ProformaClosingService
 {
@@ -35,18 +34,6 @@ class ProformaClosingService
 
             // Send notification to admin
             $this->sendProformaClosedNotification($proforma);
-
-            // Send Telegram notification to the processed_by user
-            try {
-                if ($proforma->processedBy && !empty($proforma->processedBy->telegram_chat_id)) {
-                    (new TelegramService())->sendProcessedByClosedNotification(
-                        $proforma->processedBy->telegram_chat_id,
-                        $proforma
-                    );
-                }
-            } catch (\Throwable $e) {
-                Log::warning("Failed to send processed_by Telegram for proforma {$proforma->id}", ['error' => $e->getMessage()]);
-            }
 
             // Log the action
             Log::info("Proforma {$proforma->id} closed manually by user {$userId}");
