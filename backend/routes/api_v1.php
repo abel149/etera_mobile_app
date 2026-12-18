@@ -205,7 +205,7 @@ Route::middleware('auth:sanctum')->group(function () {
 // Protected: Others routes  (role: others)
 // All prefixed /api/v1/others/...
 // -----------------------------------------------------------------------
-Route::middleware(['auth:sanctum', 'role:others'])->prefix('others')->group(function () {
+Route::middleware(['auth:sanctum', 'role:individual'])->prefix('others')->group(function () {
 
     // Dashboard & Proformas
     Route::get('/dashboard',                          [CreateProformaController::class, 'dashboard']);
