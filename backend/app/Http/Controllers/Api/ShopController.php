@@ -21,7 +21,6 @@ use App\Models\WithdrawalRequest;
 use App\Notifications\ProformaApplicationReceived;
 use App\Services\ProformaClosingService;
 use App\Services\ProformaGroupService;
-use App\Services\TelegramService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -676,22 +675,6 @@ class ShopController extends Controller
                 // Progress counts for notification content
                 $totalRequired = $requiredShops + $requiredGarages;
                 $currentCount  = $proforma->applications()->count();
-
-                // Telegram notification to poster
-                try {
-                    if ($proforma->poster && !empty($proforma->poster->telegram_chat_id)) {
-                        (new TelegramService())->sendApplicationReceivedNotification(
-                            $proforma->poster->telegram_chat_id,
-                            $proforma,
-                            'shop'
-                        );
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Shop apply: Telegram notification failed', [
-                        'proforma_id' => $proforma->id,
-                        'error'       => $e->getMessage(),
-                    ]);
-                }
 
                 // Database notification to poster (with correct progress counts)
                 $applicant = auth()->user();

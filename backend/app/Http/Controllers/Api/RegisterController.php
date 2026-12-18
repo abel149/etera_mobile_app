@@ -482,7 +482,7 @@ class RegisterController extends Controller
     }
 
     /**
-     * Send database + Telegram notification to all admins about a new pending registration.
+     * Send database notification to all admins about a new pending registration.
      * Rate-limited to once per user per 24 hours.
      */
     private function notifyAdminsOfNewRegistration(User $user): void
@@ -506,13 +506,6 @@ class RegisterController extends Controller
                             $user->phone_number
                         )
                     );
-
-                    $telegram = new \App\Services\TelegramService();
-                    if ($telegram->isConfigured()) {
-                        foreach ($admins->filter(fn($a) => !empty($a->telegram_chat_id)) as $admin) {
-                            $telegram->sendNewRegistrationNotification($admin->telegram_chat_id, $user);
-                        }
-                    }
                 }
 
                 Cache::put($key, true, now()->addDay());

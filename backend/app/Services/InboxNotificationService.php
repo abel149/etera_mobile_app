@@ -6,7 +6,6 @@ use App\Models\Proforma;
 use App\Models\User;
 use App\Models\Inbox;
 use App\Notifications\InboxNotification;
-use App\Services\TelegramService;
 use Illuminate\Support\Facades\Log;
 
 class InboxNotificationService
@@ -28,45 +27,13 @@ class InboxNotificationService
 
             foreach ($sparePartUsers as $user) {
                 // Create inbox record (idempotent)
-                $inbox = Inbox::firstOrCreate([
+                Inbox::firstOrCreate([
                     'proforma_id' => $proforma->id,
                     'user_id' => $user->id,
                 ]);
 
                 // Send notification
                 $user->notify(new InboxNotification($proforma));
-
-                // Telegram
-                try {
-                    if (!empty($user->telegram_chat_id)) {
-                        $telegram = new TelegramService();
-                        if ($telegram->isConfigured()) {
-                            $sent = $telegram->sendInboxReceivedNotification((string) $user->telegram_chat_id, $proforma);
-                            Log::info('Inbox Telegram notification attempted (shop)', [
-                                'proforma_id' => $proforma->id,
-                                'user_id' => $user->id,
-                                'inbox_recently_created' => (bool) $inbox->wasRecentlyCreated,
-                                'sent' => $sent,
-                            ]);
-                        } else {
-                            Log::info('Inbox Telegram notification skipped: Telegram not configured (shop)', [
-                                'proforma_id' => $proforma->id,
-                                'user_id' => $user->id,
-                            ]);
-                        }
-                    } elseif (empty($user->telegram_chat_id)) {
-                        Log::info('Inbox Telegram notification skipped: user not linked (shop)', [
-                            'proforma_id' => $proforma->id,
-                            'user_id' => $user->id,
-                        ]);
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Failed to send inbox received Telegram notification (shop)', [
-                        'proforma_id' => $proforma->id,
-                        'user_id' => $user->id,
-                        'error' => $e->getMessage(),
-                    ]);
-                }
             }
 
             Log::info("Inbox notifications sent to " . $sparePartUsers->count() . " spare-part users for proforma {$proforma->id}");
@@ -104,45 +71,13 @@ class InboxNotificationService
 
             foreach ($garageUsers as $user) {
                 // Create inbox record (idempotent)
-                $inbox = Inbox::firstOrCreate([
+                Inbox::firstOrCreate([
                     'proforma_id' => $proforma->id,
                     'user_id' => $user->id,
                 ]);
 
                 // Send notification
                 $user->notify(new InboxNotification($proforma));
-
-                // Telegram
-                try {
-                    if (!empty($user->telegram_chat_id)) {
-                        $telegram = new TelegramService();
-                        if ($telegram->isConfigured()) {
-                            $sent = $telegram->sendInboxReceivedNotification((string) $user->telegram_chat_id, $proforma);
-                            Log::info('Inbox Telegram notification attempted (garage)', [
-                                'proforma_id' => $proforma->id,
-                                'user_id' => $user->id,
-                                'inbox_recently_created' => (bool) $inbox->wasRecentlyCreated,
-                                'sent' => $sent,
-                            ]);
-                        } else {
-                            Log::info('Inbox Telegram notification skipped: Telegram not configured (garage)', [
-                                'proforma_id' => $proforma->id,
-                                'user_id' => $user->id,
-                            ]);
-                        }
-                    } elseif (empty($user->telegram_chat_id)) {
-                        Log::info('Inbox Telegram notification skipped: user not linked (garage)', [
-                            'proforma_id' => $proforma->id,
-                            'user_id' => $user->id,
-                        ]);
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Failed to send inbox received Telegram notification (garage)', [
-                        'proforma_id' => $proforma->id,
-                        'user_id' => $user->id,
-                        'error' => $e->getMessage(),
-                    ]);
-                }
             }
 
             Log::info("Inbox notifications sent to " . $garageUsers->count() . " garage users for proforma {$proforma->id}");

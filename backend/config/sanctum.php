@@ -4,6 +4,9 @@ use Laravel\Sanctum\Sanctum;
 
 return [
 
+    // Token-only API: don't register the SPA /sanctum/csrf-cookie route.
+    'routes' => false,
+
     /*
     |--------------------------------------------------------------------------
     | Stateful Domains
