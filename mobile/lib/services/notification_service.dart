@@ -212,6 +212,7 @@ class NotificationService {
               nav.pushNamed('/insurance-proforma-detail', arguments: proformaId);
               break;
             case 'others':
+            case 'individual':
               nav.pushNamed('/proforma-detail', arguments: proformaId);
               break;
             case 'business_owner':
@@ -237,6 +238,7 @@ class NotificationService {
               detailUrl = '${ApiConfig.baseUrl}/insurance/proformas';
               break;
             case 'others':
+            case 'individual':
               detailUrl = '${ApiConfig.baseUrl}/others/proformas';
               break;
             default:

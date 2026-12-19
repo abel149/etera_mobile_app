@@ -510,12 +510,12 @@ class Proforma extends Model implements HasMedia
             $brands = auth()->user()->brands()->pluck('brand_id');
 
             return $query->whereHas('poster', function ($query) {
-                $query->whereIn('role', ['business_owner', 'garage', 'others']);
+                $query->whereIn('role', ['business_owner', 'garage', 'others', 'individual']);
             })->whereIn('car_brand_id', $brands);
         }
 
         return $query->whereHas('poster', function ($query) {
-            $query->whereIn('role', ['business_owner', 'garage', 'others']);
+            $query->whereIn('role', ['business_owner', 'garage', 'others', 'individual']);
         });
     }
 

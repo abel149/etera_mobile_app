@@ -45,7 +45,7 @@ class AdminMobileController extends Controller
         $othersCompleted    = (clone $othBase)->where('status', 'completed')->count();
 
         // ── Pending approvals ──
-        $pendingApprovals = User::whereIn('role', ['others', 'business_owner', 'garage', 'shop'])
+        $pendingApprovals = User::whereIn('role', ['others', 'individual', 'business_owner', 'garage', 'shop'])
             ->where(function ($q) {
                 $q->where('approved', false)->orWhereNull('approved');
             })->count();
@@ -68,7 +68,7 @@ class AdminMobileController extends Controller
             $data['total_users']    = User::count();
             $data['admin_count']    = User::where('role', 'admin')->count();
             $data['insurance_users']= User::where('role', 'insurance')->count();
-            $data['others_users']   = User::where('role', 'others')->count();
+            $data['others_users']   = User::whereIn('role', ['others', 'individual'])->count();
             $data['garage_users']   = User::where('role', 'garage')->count();
             $data['shop_users']     = User::where('role', 'shop')->count();
         }
@@ -164,7 +164,7 @@ class AdminMobileController extends Controller
     // =========================================================================
     public function pendingApprovals(Request $request)
     {
-        $query = User::whereIn('role', ['others', 'business_owner', 'garage', 'shop'])
+        $query = User::whereIn('role', ['others', 'individual', 'business_owner', 'garage', 'shop'])
             ->where(function ($q) {
                 $q->where('approved', false)->orWhereNull('approved');
             })
@@ -321,7 +321,7 @@ class AdminMobileController extends Controller
             return response()->json(['success' => false, 'message' => 'Superadmin access required'], 403);
         }
 
-        $query = User::whereIn('role', ['others', 'business_owner', 'garage', 'shop', 'insurance'])
+        $query = User::whereIn('role', ['others', 'individual', 'business_owner', 'garage', 'shop', 'insurance'])
             ->with('brands')
             ->orderBy('created_at', 'desc');
 

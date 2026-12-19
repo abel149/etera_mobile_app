@@ -125,7 +125,7 @@ class RegisterController extends Controller
     // =====================================================================
     // Business owner registration
     // POST /api/register/business-owner
-    // NOTE: role is stored as 'others' and approved = true — matches web behaviour
+    // NOTE: role is stored as 'individual' and approved = true — matches web behaviour
     // =====================================================================
     public function storeOthers(Request $request)
     {

@@ -190,7 +190,7 @@ class ProformaVerificationService
         // -------------------
         // OTHERS/BUSINESS-OWNER COMMISSION (ALL TYPES EXCEPT INSURANCE)
         // -------------------
-        if ($type !== 'insurance' && $proforma->poster && in_array($proforma->poster->role, ['others', 'garage']) && $othersPay > 0) {
+        if ($type !== 'insurance' && $proforma->poster && in_array($proforma->poster->role, ['others', 'individual', 'garage']) && $othersPay > 0) {
             $this->createCommissionRecord($proforma->poster, $othersPay, $proforma, null, 'Others commission');
         }
         // -------------------

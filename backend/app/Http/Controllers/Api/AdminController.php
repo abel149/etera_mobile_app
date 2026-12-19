@@ -29,7 +29,7 @@ class AdminController extends Controller
 
     public function userApprovals(Request $request)
     {
-        $query = User::whereIn('role', ['others', 'business_owner', 'garage', 'shop']);
+        $query = User::whereIn('role', ['others', 'individual', 'business_owner', 'garage', 'shop']);
 
         if ($request->filled('search')) {
             $search = $request->get('search');

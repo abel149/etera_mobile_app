@@ -148,7 +148,7 @@ class BillingService
         $generated = 0;
 
         $owners = User::where('billing_plan', $plan)
-            ->whereIn('role', ['garage', 'business_owner', 'others'])
+            ->whereIn('role', ['garage', 'business_owner', 'others', 'individual'])
             ->where('approved', true)
             ->get();
 
