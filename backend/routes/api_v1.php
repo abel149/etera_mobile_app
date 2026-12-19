@@ -233,17 +233,18 @@ Route::middleware(['auth:sanctum', 'role:business_owner,employee'])->prefix('bus
     Route::post('/proformas/{id}/request-close',      [BusinessOwnerController::class, 'requestClose']);
     Route::get('/received-proformas',                 [BusinessOwnerController::class, 'receivedProformas']);
 
-    // Employee management
-    Route::get('/employees',                          [BusinessOwnerController::class, 'listEmployees']);
-    Route::post('/employees',                         [BusinessOwnerController::class, 'createEmployee']);
-    Route::delete('/employees/{id}',                  [BusinessOwnerController::class, 'deleteEmployee']);
+    // Main account only: employee management + billing
+    Route::middleware('not.employee')->group(function () {
+        Route::get('/employees',                      [BusinessOwnerController::class, 'listEmployees']);
+        Route::post('/employees',                     [BusinessOwnerController::class, 'createEmployee']);
+        Route::delete('/employees/{id}',              [BusinessOwnerController::class, 'deleteEmployee']);
 
-    // Billing
-    Route::get('/billing',                            [BillingController::class, 'overview']);
-    Route::put('/billing/plan',                       [BillingController::class, 'updatePlan']);
-    Route::get('/billing/statements',                 [BillingController::class, 'statements']);
-    Route::get('/billing/statements/{sku}',           [BillingController::class, 'statementDetail']);
-    Route::get('/billing/invoices',                   [BillingController::class, 'invoices']);
+        Route::get('/billing',                        [BillingController::class, 'overview']);
+        Route::put('/billing/plan',                   [BillingController::class, 'updatePlan']);
+        Route::get('/billing/statements',             [BillingController::class, 'statements']);
+        Route::get('/billing/statements/{sku}',       [BillingController::class, 'statementDetail']);
+        Route::get('/billing/invoices',               [BillingController::class, 'invoices']);
+    });
 
 });
 

@@ -234,6 +234,7 @@ class _BODashboardTabState extends State<BODashboardTab> {
               ),
             ),
 
+            if (widget.onGoToEmployees != null)
             EteraCard(
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -257,6 +258,7 @@ class _BODashboardTabState extends State<BODashboardTab> {
               ),
             ),
 
+            if (widget.onGoToBilling != null)
             EteraCard(
               child: ListTile(
                 contentPadding: EdgeInsets.zero,

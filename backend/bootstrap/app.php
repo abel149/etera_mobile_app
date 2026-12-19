@@ -32,6 +32,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckRole::class,
+            'not.employee' => \App\Http\Middleware\DenyEmployee::class,
         ]);
     })
 

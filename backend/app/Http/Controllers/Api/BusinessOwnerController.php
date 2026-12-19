@@ -25,10 +25,17 @@ class BusinessOwnerController extends Controller
 {
     use HasEmployeeManagement;
 
+    /** Company scope: the main account (billing, balance, employee management). */
     private function getOwnerId(): int
     {
         $user = auth()->user();
         return $user->registered_by ?? $user->id;
+    }
+
+    /** Personal scope: the logged-in user's own proformas (owner or employee). */
+    private function personalId(): int
+    {
+        return (int) auth()->id();
     }
 
      public function createProforma(Request $request)
@@ -55,8 +62,8 @@ class BusinessOwnerController extends Controller
             'voice_note'            => ['nullable', 'string'],
         ]);
 
-        $ownerId = $this->getOwnerId();
-        $owner   = User::find($ownerId);
+        $ownerId = $this->personalId();
+        $owner   = auth()->user();
 
         DB::beginTransaction();
         try {
@@ -142,8 +149,7 @@ class BusinessOwnerController extends Controller
     }
     public function index(Request $request)
     {
-        $ownerId = $this->getOwnerId();
-        $owner   = User::find($ownerId);
+        $ownerId = $this->personalId();
 
         $query = Proforma::with('brand')
             ->where('poster_id', $ownerId);
@@ -171,8 +177,7 @@ class BusinessOwnerController extends Controller
     }
      public function dashboard()
     {
-        $ownerId = $this->getOwnerId();
-        $owner   = User::find($ownerId);
+        $owner = auth()->user();
 
         $proformas = $owner->proformas()
             ->with(['brand', 'applications'])
@@ -188,7 +193,7 @@ class BusinessOwnerController extends Controller
     
     public function receivedProformas()
     {
-        $ownerId = $this->getOwnerId();
+        $ownerId = $this->personalId();
 
         $proformas = Proforma::with('brand')
             ->where('poster_id', $ownerId)
@@ -210,7 +215,7 @@ class BusinessOwnerController extends Controller
 
     public function requestClose($id)
     {
-        $ownerId  = $this->getOwnerId();
+        $ownerId  = $this->personalId();
         $proforma = Proforma::where('id', $id)->where('poster_id', $ownerId)->first();
 
         if (!$proforma) {
@@ -227,8 +232,7 @@ class BusinessOwnerController extends Controller
     }
     public function show($id)
     {
-        $ownerId = $this->getOwnerId();
-        $owner   = User::find($ownerId);
+        $ownerId = $this->personalId();
         $proforma = Proforma::with(['brand', 'parts', 'proformaInvoice', 'applications.prices', 'applications.applicationBy'])
             ->where('poster_id', $ownerId)
             ->find($id);

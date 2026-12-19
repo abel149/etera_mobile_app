@@ -33,41 +33,46 @@ class _BusinessOwnerHomeScreenState extends State<BusinessOwnerHomeScreen> {
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
 
+    // Employees get their own proformas only — no employee management or billing.
+    final isEmployee = user?.role == 'employee';
+
     final tabs = [
       BODashboardTab(
         onGoToProformas: () => _goToTab(1),
-        onGoToEmployees: () => _goToTab(2),
-        onGoToBilling: () => _goToTab(3),
+        onGoToEmployees: isEmployee ? null : () => _goToTab(2),
+        onGoToBilling: isEmployee ? null : () => _goToTab(3),
         refreshTrigger: _refreshNotifier,
       ),
       BOProformasTab(refreshTrigger: _refreshNotifier),
-      const BOEmployeesTab(),
-      const BOBillingTab(),
+      if (!isEmployee) const BOEmployeesTab(),
+      if (!isEmployee) const BOBillingTab(),
       const SharedProfileTab(),
     ];
 
-    const navItems = [
-      BottomNavigationBarItem(
+    final navItems = [
+      const BottomNavigationBarItem(
         icon: Icon(Icons.dashboard_outlined),
         activeIcon: Icon(Icons.dashboard),
         label: 'Dashboard',
       ),
-      BottomNavigationBarItem(
+      const BottomNavigationBarItem(
         icon: Icon(Icons.receipt_long_outlined),
         activeIcon: Icon(Icons.receipt_long),
         label: 'Proformas',
       ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.group_outlined),
-        activeIcon: Icon(Icons.group),
-        label: 'Employees',
-      ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.account_balance_outlined),
-        activeIcon: Icon(Icons.account_balance),
-        label: 'Billing',
-      ),
-      BottomNavigationBarItem(
+      if (!isEmployee)
+        const BottomNavigationBarItem(
+          icon: Icon(Icons.group_outlined),
+          activeIcon: Icon(Icons.group),
+          label: 'Employees',
+        ),
+      if (!isEmployee)
+        const BottomNavigationBarItem(
+          icon: Icon(Icons.account_balance_outlined),
+          activeIcon: Icon(Icons.account_balance),
+          label: 'Billing',
+        ),
+      const BottomNavigationBarItem(
         icon: Icon(Icons.person_outline),
         activeIcon: Icon(Icons.person),
         label: 'Profile',
