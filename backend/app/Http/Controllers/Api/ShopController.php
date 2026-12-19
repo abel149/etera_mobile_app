@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Traits\HasEmployeeManagement;
 use App\Http\Resources\ApplicationResource;
+use App\Notifications\ProformaApplicationReceived;
 use App\Http\Resources\PartResource;
 use App\Http\Resources\ProformaResource;
 use App\Http\Resources\UserResource;
@@ -18,7 +19,6 @@ use App\Models\ProformaApplication;
 use App\Models\ProformaPartPrice;
 use App\Models\User;
 use App\Models\WithdrawalRequest;
-use App\Notifications\ProformaApplicationReceived;
 use App\Services\ProformaClosingService;
 use App\Services\ProformaGroupService;
 use Illuminate\Http\Request;
@@ -672,15 +672,13 @@ class ShopController extends Controller
                 // One-submission rule: clear any remaining Partial records for this shop
                 Partial::clearForUser($proforma->id, $ownerId);
 
-                // Progress counts for notification content
+                // Notify poster of application progress (status only — no prices;
+                // prices stay hidden until admin sends results).
                 $totalRequired = $requiredShops + $requiredGarages;
                 $currentCount  = $proforma->applications()->count();
-
-                // Database notification to poster (with correct progress counts)
-                $applicant = auth()->user();
                 if ($proforma->poster && $proforma->poster->id !== $ownerId) {
                     $proforma->poster->notify(
-                        new ProformaApplicationReceived($proforma, $application, $applicant, $currentCount, $totalRequired)
+                        new ProformaApplicationReceived($proforma, $application, auth()->user(), $currentCount, $totalRequired)
                     );
                 }
 

@@ -294,8 +294,9 @@ class InsuranceController extends Controller
                     'created_at'   => $proforma->proformaInvoice->created_at?->toDateTimeString(),
                     'url'          => url('/transaction/' . $proforma->proformaInvoice->sku),
                 ] : null,
-                'shops'    => ApplicationResource::collection($shops),
-                'garages'  => ApplicationResource::collection($garages),
+                // Quotes are revealed only after the admin sends results
+                'shops'    => $proforma->status === 'completed' ? ApplicationResource::collection($shops) : [],
+                'garages'  => $proforma->status === 'completed' ? ApplicationResource::collection($garages) : [],
             ],
         ]);
     }

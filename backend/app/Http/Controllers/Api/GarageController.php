@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Events\ProformaCreated;
 use App\Http\Controllers\Controller;
 use App\Traits\HasEmployeeManagement;
+use App\Notifications\ProformaApplicationReceived;
 use App\Http\Resources\ApplicationResource;
 use App\Http\Resources\PartResource;
 use App\Http\Resources\ProformaResource;
@@ -16,7 +17,6 @@ use App\Models\Proforma;
 use App\Models\ProformaApplication;
 use App\Models\User;
 use App\Models\WithdrawalRequest;
-use App\Notifications\ProformaApplicationReceived;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -227,8 +227,13 @@ class GarageController extends Controller
 
             Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
 
+            // Notify poster of application progress (status only — no prices;
+            // prices stay hidden until admin sends results).
             if ($proforma->poster && $proforma->poster->id !== $ownerId) {
-                $proforma->poster->notify(new ProformaApplicationReceived($proforma, $application, $user));
+                $totalRequired = (int) ($proforma->required_number_of_shops ?? 0) + (int) ($proforma->required_number_of_garages ?? 0);
+                $proforma->poster->notify(
+                    new ProformaApplicationReceived($proforma, $application, $user, $proforma->applications()->count(), $totalRequired)
+                );
             }
 
             $requiredGarages = (int) ($proforma->required_number_of_garages ?? 0);
@@ -245,19 +250,8 @@ class GarageController extends Controller
                     $proforma->update(['status' => 'closed']);
                     $proforma->inboxes()->delete();
 
-                    // Notify poster that proforma is closed and billing is ready
-                    try {
-                        if ($proforma->poster) {
-                            $proforma->poster->notify(
-                                new \App\Notifications\ProformaResultsReadyNotification($proforma)
-                            );
-                        }
-                    } catch (\Throwable $e) {
-                        Log::warning('Failed to send billing notification on auto-close', [
-                            'proforma_id' => $proforma->id,
-                            'error'       => $e->getMessage(),
-                        ]);
-                    }
+                    // Poster is notified when the admin sends results (send-to-owner),
+                    // not on auto-close.
                 }
             }
 

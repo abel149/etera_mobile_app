@@ -84,8 +84,7 @@ class ProformaApplicationReceived extends Notification implements ShouldQueue
     public function toArray(object $notifiable): array
     {
         $role = ucfirst($this->applicant->role);
-        $amount = $this->application->amount ? 'ETB ' . number_format($this->application->amount, 2) : 'Not specified';
-        
+
         $progress = $this->totalRequired > 0
             ? "{$this->currentCount}/{$this->totalRequired}"
             : (string) $this->currentCount;
@@ -93,14 +92,13 @@ class ProformaApplicationReceived extends Notification implements ShouldQueue
         return [
             'type' => 'proforma_application_received',
             'title' => "New {$role} Application Received ({$progress})",
-            'message' => "{$this->applicant->name} submitted a price quote of {$amount} for proforma #{$this->proforma->file_number} ({$progress})",
+            'message' => "{$this->applicant->name} submitted a price quote for proforma #{$this->proforma->file_number} ({$progress})",
             'proforma_id' => $this->proforma->id,
             'proforma_file_number' => $this->proforma->file_number,
             'application_id' => $this->application->id,
             'applicant_id' => $this->applicant->id,
             'applicant_name' => $this->applicant->name,
             'applicant_role' => $this->applicant->role,
-            'amount' => $this->application->amount,
             'current_count' => $this->currentCount,
             'total_required' => $this->totalRequired,
             'customer_name' => $this->proforma->customer_name,

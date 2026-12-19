@@ -181,8 +181,18 @@ class AdminController extends Controller
             'inboxes.user',
         ])->findOrFail($id);
 
-        // Sort applications by amount ascending (lowest price first)
-        $applications = $proforma->applications->sortBy('amount');
+        // Prices are hidden from admins — applications are returned in
+        // submission order with identity/status only; only the poster sees
+        // quotes, and only after send-to-owner.
+        $applications = $proforma->applications->sortBy('created_at')->map(fn($a) => [
+            'id'                 => $a->id,
+            'from'               => $a->from,
+            'applicant_name'     => $a->applicationBy?->name,
+            'applicant_phone'    => $a->applicationBy?->phone_number,
+            'applicant_location' => $a->applicationBy?->location,
+            'status'             => $a->status,
+            'created_at'         => $a->created_at?->toIso8601String(),
+        ])->values();
 
         // For non-Etera Chereta, show only the requested number of applications
         $requiredShops = (int) ($proforma->required_number_of_shops ?? 0);

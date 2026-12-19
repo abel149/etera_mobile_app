@@ -383,16 +383,7 @@ class AdminMobileController extends Controller
             return response()->json(['success' => false, 'message' => 'Proforma not found'], 404);
         }
 
-        $applications = $proforma->applications->map(function ($app) {
-            if ($app->from === 'shop' && $app->prices->isNotEmpty()) {
-                $subtotal = $app->prices->sum('part_total');
-                $discount = (float) ($app->discount ?? 0);
-                $app->final_price = $subtotal - ($subtotal * $discount / 100);
-            } else {
-                $app->final_price = (float) ($app->amount ?? 0);
-            }
-            return $app;
-        })->sortBy('final_price')->values();
+        $applications = $proforma->applications->sortBy('created_at')->values();
 
         $shops   = User::where('role', 'shop')->where('approved', true)->get(['id', 'name', 'phone_number', 'location']);
         $garages = User::where('role', 'garage')->where('approved', true)->get(['id', 'name', 'phone_number', 'location']);
@@ -469,21 +460,19 @@ class AdminMobileController extends Controller
                     'quantity'  => $p->quantity ?? 1,
                     'component' => $p->component,
                 ]),
+                // Prices intentionally hidden — only the poster sees quotes,
+                // and only after send-to-owner.
+                'applications_count' => $applications->count(),
+                'shop_applications'  => $applications->where('from', 'shop')->count(),
+                'garage_applications' => $applications->where('from', 'garage')->count(),
                 'applications' => $applications->map(fn($a) => [
                     'id'                => $a->id,
                     'from'              => $a->from,
                     'applicant_name'    => $a->applicationBy?->name,
                     'applicant_phone'   => $a->applicationBy?->phone_number,
                     'applicant_location'=> $a->applicationBy?->location,
-                    'amount'            => (float) ($a->amount ?? 0),
-                    'discount'          => (float) ($a->discount ?? 0),
-                    'final_price'       => (float) ($a->final_price ?? 0),
                     'status'            => $a->status,
-                    'prices'            => $a->prices->map(fn($p) => [
-                        'quantity'   => $p->quantity,
-                        'unit_price' => (float) $p->unit_price,
-                        'part_total' => (float) $p->part_total,
-                    ]),
+                    'created_at'        => $a->created_at?->toIso8601String(),
                 ]),
                 'inboxed_user_ids'  => $proforma->inboxes->pluck('user_id')->values(),
                 'available_shops'   => $shops->map(fn($u) => ['id' => $u->id, 'name' => $u->name, 'phone' => $u->phone_number, 'location' => $u->location]),
@@ -564,6 +553,16 @@ class AdminMobileController extends Controller
         try {
             $verifier = new \App\Services\ProformaVerificationService();
             $verifier->verify($proforma);
+
+            // Notify the poster that results are ready (matches web behaviour)
+            try {
+                $proforma->poster?->notify(new \App\Notifications\ProformaSentToOwnerNotification($proforma));
+            } catch (\Throwable $e) {
+                Log::warning('sendToOwner poster notification failed', [
+                    'proforma_id' => $proforma->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
 
             return response()->json([
                 'success' => true,

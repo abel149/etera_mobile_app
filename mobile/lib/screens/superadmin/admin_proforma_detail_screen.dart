@@ -304,7 +304,9 @@ class _AdminProformaDetailScreenState extends State<AdminProformaDetailScreen> {
 
                 // ── Applications ─────────────────────────────────────────
                 Row(children: [
-                  Text('Applications (${applications.length})',
+                  Text(
+                      'Applications (${applications.length}'
+                      '${((d['required_shops'] as num? ?? 0) + (d['required_garages'] as num? ?? 0)) > 0 ? ' / ${(d['required_shops'] as num? ?? 0) + (d['required_garages'] as num? ?? 0)}' : ''})',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   const Spacer(),
                   if (canInbox) ...[
@@ -545,9 +547,6 @@ class _ApplicationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final from = app['from']?.toString() ?? '';
     final color = from == 'shop' ? EteraTheme.teal : Colors.indigo;
-    final finalPrice = (app['final_price'] as num?)?.toDouble() ?? 0;
-    final discount = (app['discount'] as num?)?.toDouble() ?? 0;
-    final prices = (app['prices'] as List? ?? []);
 
     return EteraCard(
       margin: const EdgeInsets.only(bottom: 8),
@@ -568,18 +567,12 @@ class _ApplicationTile extends StatelessWidget {
               Text(from.toUpperCase(), style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600)),
             ]),
           ])),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(gradient: EteraTheme.primaryGradient, borderRadius: BorderRadius.circular(16)),
-              child: Text('${finalPrice.toStringAsFixed(0)} Br',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
-            ),
-            if (discount > 0) ...[
-              const SizedBox(height: 2),
-              Text('${discount.toStringAsFixed(0)}% off', style: const TextStyle(fontSize: 11, color: EteraTheme.teal)),
-            ],
-          ]),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(16)),
+            child: Text('Applied',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+          ),
         ]),
         if ((app['applicant_phone']?.toString() ?? '').isNotEmpty) ...[
           const SizedBox(height: 6),
@@ -596,26 +589,6 @@ class _ApplicationTile extends StatelessWidget {
             const SizedBox(width: 4),
             Text(app['applicant_location'].toString(), style: const TextStyle(fontSize: 12, color: EteraTheme.textMuted)),
           ]),
-        ],
-        if (prices.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          const Divider(height: 1),
-          const SizedBox(height: 6),
-          const Text('Part Prices:', style: TextStyle(fontSize: 11, color: EteraTheme.textMuted, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 4),
-          ...prices.map((p) {
-            final mp = Map<String, dynamic>.from(p as Map);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Row(children: [
-                Text('Qty ${mp['quantity'] ?? 1}  ×  ${(mp['unit_price'] as num?)?.toStringAsFixed(0)} Br',
-                    style: const TextStyle(fontSize: 12)),
-                const Spacer(),
-                Text('= ${(mp['part_total'] as num?)?.toStringAsFixed(0)} Br',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              ]),
-            );
-          }),
         ],
       ]),
     );

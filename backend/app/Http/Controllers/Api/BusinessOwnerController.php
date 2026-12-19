@@ -15,7 +15,6 @@ use App\Models\Proforma;
 use App\Models\ProformaApplication;
 use App\Models\User;
 use App\Models\WithdrawalRequest;
-use App\Notifications\ProformaApplicationReceived;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -282,8 +281,9 @@ class BusinessOwnerController extends Controller
                     'created_at'   => $proforma->proformaInvoice->created_at?->toDateTimeString(),
                     'url'          => url('/transaction/' . $proforma->proformaInvoice->sku),
                 ] : null,
-                'shops'   => ApplicationResource::collection($shops),
-                'garages' => ApplicationResource::collection($garages),
+                // Quotes are revealed only after the admin sends results
+                'shops'   => $proforma->status === 'completed' ? ApplicationResource::collection($shops) : [],
+                'garages' => $proforma->status === 'completed' ? ApplicationResource::collection($garages) : [],
             ],
         ]);
     }
