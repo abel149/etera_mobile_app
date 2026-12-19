@@ -19,7 +19,22 @@ class CreateProformaController extends Controller
 {
 
     public function store(Request $request){
-        
+
+            // Normalize mobile payload: parts may arrive as a list of objects
+            // ([{name, condition, ...}]) — transpose to the parallel-arrays
+            // format (parts[name][i]) that the rules below expect.
+            $partsInput = $request->input('parts');
+            if (is_array($partsInput) && array_is_list($partsInput) && isset($partsInput[0]) && is_array($partsInput[0])) {
+                $transposed = [];
+                foreach ($partsInput as $index => $part) {
+                    foreach ((array) $part as $key => $value) {
+                        // Mobile sends photo_paths; the attach loop below expects photo
+                        $transposed[$key === 'photo_paths' ? 'photo' : $key][$index] = $value;
+                    }
+                }
+                $request->merge(['parts' => $transposed]);
+            }
+
             // 🔹 Step 1 — Validate input
             try {
                 $validatedData = $request->validate([
@@ -32,6 +47,7 @@ class CreateProformaController extends Controller
                     'year' => ['required', 'regex:/^(#N\/A|19\d{2}|20\d{2})$/'],
                     'customer_phone_number' => ['required', 'string'],
                     'chassis_number' => ['nullable', 'string'],
+                    'license_plate_number' => ['nullable', 'string', 'max:50'],
                     'parts.condition' => ['required', 'array', 'min:1'],
                     'parts.condition.*' => ['required', 'string', 'in:New,Used'],
                     'parts.number' => ['required', 'array', 'min:1'],
@@ -53,9 +69,9 @@ class CreateProformaController extends Controller
                     'voice_note' => ['nullable', 'string'],
                 ]);
 
-                Log::info('✅ Validation passed successfully for business-owner');
+                Log::info('✅ Validation passed successfully for others');
             } catch (\Illuminate\Validation\ValidationException $e) {
-                Log::error('❌ Validation failed for business-owner', [
+                Log::error('❌ Validation failed for others', [
                     'errors' => $e->errors(),
                     'input_data' => $request->except(['parts.photo', 'voice_note'])
                 ]);
@@ -85,6 +101,7 @@ class CreateProformaController extends Controller
                     'customer_name' => auth()->user()->name,
                     'customer_phone_number' => $request->customer_phone_number,
                     'chassis_number' => $request->chassis_number,
+                    'license_plate_number' => $request->license_plate_number ?? '',
                     'year' => $request->year,
                     'model' => $request->model,
                     'required_number_of_shops' => $requiredShops,
@@ -93,7 +110,7 @@ class CreateProformaController extends Controller
                     'timer_expires_at' => $timerExpiresAt,
                 ]);
 
-                Log::info('✅ Proforma created for business-owner', ['proforma_id' => $proforma->id]);
+                Log::info('✅ Proforma created for others', ['proforma_id' => $proforma->id]);
             
                 // 🔹 Step 3 — Handle spare parts with FilePond image handling
                 $partsData = $request->input('parts');
@@ -109,7 +126,7 @@ class CreateProformaController extends Controller
                         'component' => $partsData['component'][$index] ?? null,
                     ]);
 
-                    Log::info('✅ Proforma part created for business-owner', [
+                    Log::info('✅ Proforma part created for others', [
                         'part_id' => $part->id, 
                         'index' => $index,
                         'part_number' => $part->number
@@ -132,18 +149,18 @@ class CreateProformaController extends Controller
                                         'image_path' => $finalPath,
                                     ]);
 
-                                    Log::info('✅ Temp image moved and saved for business-owner', [
+                                    Log::info('✅ Temp image moved and saved for others', [
                                         'from' => $tempPath,
                                         'to' => $finalPath,
                                         'proforma_part_id' => $part->id,
                                     ]);
                                 } else {
-                                    Log::warning('⚠️ Temp image not found for business-owner', ['path' => $tempPath]);
+                                    Log::warning('⚠️ Temp image not found for others', ['path' => $tempPath]);
                                 }
                             }
                         }
                     } else {
-                        Log::info('ℹ️ No images found for part in business-owner request', ['index' => $index]);
+                        Log::info('ℹ️ No images found for part in others request', ['index' => $index]);
                     }
                 }
 
@@ -163,15 +180,15 @@ class CreateProformaController extends Controller
                         $audioData = base64_decode(preg_replace('#^data:audio/[^;]+[^,]*,#i', '', $base64));
                         
                         if ($audioData === false) {
-                            Log::error('❌ Voice note base64 decoding failed for business-owner');
+                            Log::error('❌ Voice note base64 decoding failed for others');
                         } else {
                             $filename = 'voice_note_' . time() . '_' . uniqid() . '.' . $extension;
                             Storage::disk('public')->put('voice_notes/' . $filename, $audioData);
                             $proforma->update(['voice_note_path' => 'voice_notes/' . $filename]);
-                            Log::info('🎤 Voice note saved for business-owner', ['filename' => $filename, 'size' => strlen($audioData)]);
+                            Log::info('🎤 Voice note saved for others', ['filename' => $filename, 'size' => strlen($audioData)]);
                         }
                     } catch (\Exception $e) {
-                        Log::error('❌ Error saving voice note for business-owner', [
+                        Log::error('❌ Error saving voice note for others', [
                             'error' => $e->getMessage()
                         ]);
                     }
@@ -185,7 +202,7 @@ class CreateProformaController extends Controller
                 // 🔹 Step 5 — Schedule Etera-Chereta AutoSelect
                 if ($isEteraChereta) {
                     AutoSelectProformaOffers::dispatch($proforma->id)->delay(now()->addMinutes($timerMinutes));
-                    Log::info('⏰ Etera-Chereta scheduled for business-owner', [
+                    Log::info('⏰ Etera-Chereta scheduled for others', [
                         'proforma_id' => $proforma->id,
                         'delay_minutes' => $timerMinutes
                     ]);
@@ -197,13 +214,13 @@ class CreateProformaController extends Controller
                 ], 201);
             } catch (\Exception $e) {
                 DB::rollBack();
-                Log::error('Proforma creation failed for business-owner', [
+                Log::error('Proforma creation failed for others', [
                     'error' => $e->getMessage(),
                     'trace' => $e->getTraceAsString()
                 ]);
                 return response()->json([
                     'success' => false,
-                    'message' => 'prforma request failed. Please try again.',
+                    'message' => 'Proforma request failed. Please try again.',
                 ], 500);
             }
     }
