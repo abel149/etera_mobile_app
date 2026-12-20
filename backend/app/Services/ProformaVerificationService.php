@@ -32,6 +32,14 @@ class ProformaVerificationService
         }
         Log::info('Latest cost fetched', ['cost_id' => $latestCost->id]);
 
+        // Invoices are born paid only for per_invoice accounts (admin verifies
+        // payment at send-to-owner). monthly/weekly accounts pay via statement.
+        // The plan lives on the owner — employees resolve through registered_by.
+        $billingOwner = $proforma->poster && $proforma->poster->registered_by
+            ? \App\Models\User::find($proforma->poster->registered_by)
+            : $proforma->poster;
+        $bornPaid = ($billingOwner->billing_plan ?? 'per_invoice') === 'per_invoice';
+
         // Determine proforma type
         $requiredShops   = (int) ($proforma->required_number_of_shops ?? 0);
         $requiredGarages = (int) ($proforma->required_number_of_garages ?? 0);
@@ -87,6 +95,7 @@ class ProformaVerificationService
                 'vat_rate'        => 15,
                 'vat_amount'      => $vat,
                 'total_amount'    => $total,
+                'is_paid'         => $bornPaid,
                 'created_by'      => Auth::id(),
                 'created_at'      => now(),
                 'updated_at'      => now(),
@@ -179,6 +188,7 @@ class ProformaVerificationService
                 'vat_rate'     => 15,
                 'vat_amount'   => $vat,
                 'total_amount' => $total,
+                'is_paid'      => $bornPaid,
                 'created_by'   => Auth::id(),
                 'created_at'   => now(),
                 'updated_at'   => now(),

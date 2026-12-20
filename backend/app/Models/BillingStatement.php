@@ -73,13 +73,7 @@ class BillingStatement extends Model
      */
     public function proformaInvoices()
     {
-        return ProformaInvoice::whereHas('proforma', function ($q) {
-            $q->where('poster_id', $this->owner_id)
-              ->whereBetween('created_at', [
-                  $this->period_start->startOfDay(),
-                  $this->period_end->endOfDay(),
-              ]);
-        })->get();
+        return $this->hasMany(ProformaInvoice::class, 'statement_id');
     }
 
     // =====================
@@ -93,11 +87,20 @@ class BillingStatement extends Model
 
     public function markAsPaid(string $method = null, string $reference = null): void
     {
-        $this->update([
-            'status'            => 'paid',
-            'paid_at'           => now(),
-            'payment_method'    => $method,
-            'payment_reference' => $reference,
-        ]);
+        if ($this->isPaid()) {
+            return;
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($method, $reference) {
+            $this->update([
+                'status'            => 'paid',
+                'paid_at'           => now(),
+                'payment_method'    => $method,
+                'payment_reference' => $reference,
+            ]);
+
+            // Cascade: one indexed UPDATE settles every invoice in this statement
+            $this->proformaInvoices()->update(['is_paid' => true]);
+        });
     }
 }

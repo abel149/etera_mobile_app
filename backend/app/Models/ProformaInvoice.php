@@ -21,8 +21,21 @@ class ProformaInvoice extends Model
         'vat_amount',
         'total_amount',
         'is_paid',
+        'statement_id',
         'created_by',
     ];
+
+    /** Invoices posted by any of the given account (owner + employee) ids. */
+    public function scopeForAccount($query, $accountIds)
+    {
+        return $query->whereHas('proforma', fn($q) => $q->whereIn('poster_id', $accountIds));
+    }
+
+    /** Not yet settled and not yet rolled into a statement. */
+    public function scopeBillable($query)
+    {
+        return $query->where('is_paid', false)->whereNull('statement_id');
+    }
 
     protected $casts = [
         'unit_price' => 'decimal:2',

@@ -382,6 +382,10 @@ Route::middleware(['auth:sanctum', 'role:admin,superadmin'])->prefix('admin-mobi
 
     Route::get('/dashboard',                          [AdminMobileController::class, 'dashboard']);
 
+    // Billing statements (monthly/weekly plans)
+    Route::get('/billing/statements',                 [BillingController::class, 'adminStatements']);
+    Route::post('/billing/statements/{sku}/pay',      [BillingController::class, 'adminPayStatement']);
+
     // Proforma management
     Route::get('/proformas',                          [AdminMobileController::class, 'proformas']);
     Route::get('/proformas/{id}',                     [AdminMobileController::class, 'showProforma']);

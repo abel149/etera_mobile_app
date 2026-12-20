@@ -34,8 +34,8 @@ class BillingController extends Controller
             $q->where('id', $ownerId)->orWhere('registered_by', $ownerId);
         })->pluck('id');
 
-        $recentInvoices = ProformaInvoice::with('proforma.brand')
-            ->whereHas('proforma', fn($q) => $q->whereIn('poster_id', $accountIds))
+        $recentInvoices = ProformaInvoice::with('proforma.brand', 'proforma.poster')
+            ->forAccount($accountIds)
             ->orderByDesc('created_at')
             ->take(10)
             ->get()
@@ -61,8 +61,8 @@ class BillingController extends Controller
             $q->where('id', $ownerId)->orWhere('registered_by', $ownerId);
         })->pluck('id');
 
-        $invoices = ProformaInvoice::with('proforma.brand')
-            ->whereHas('proforma', fn($q) => $q->whereIn('poster_id', $accountIds))
+        $invoices = ProformaInvoice::with('proforma.brand', 'proforma.poster')
+            ->forAccount($accountIds)
             ->orderByDesc('created_at')
             ->paginate(15);
 
@@ -137,20 +137,8 @@ class BillingController extends Controller
             return response()->json(['success' => false, 'message' => 'Statement not found'], 404);
         }
 
-        // Collect all poster_ids in this account
-        $accountIds = User::where(function ($q) use ($ownerId) {
-            $q->where('id', $ownerId)->orWhere('registered_by', $ownerId);
-        })->pluck('id');
-
-        // Fetch proforma invoices belonging to this period
-        $invoices = ProformaInvoice::with(['proforma.brand', 'proforma.poster'])
-            ->whereHas('proforma', function ($q) use ($accountIds, $statement) {
-                $q->whereIn('poster_id', $accountIds)
-                  ->whereBetween('created_at', [
-                      $statement->period_start->copy()->startOfDay(),
-                      $statement->period_end->copy()->endOfDay(),
-                  ]);
-            })
+        $invoices = $statement->proformaInvoices()
+            ->with(['proforma.brand', 'proforma.poster'])
             ->get()
             ->map(fn($inv) => [
                 'proforma_id'    => $inv->proforma_id,
@@ -170,6 +158,59 @@ class BillingController extends Controller
             'success'   => true,
             'statement' => $this->formatStatement($statement),
             'invoices'  => $invoices,
+        ]);
+    }
+
+    // =====================================================================
+    // ADMIN: GET /admin-mobile/billing/statements?status=pending
+    // =====================================================================
+    public function adminStatements(Request $request)
+    {
+        $statements = BillingStatement::with('owner:id,name,phone_number')
+            ->when($request->status, fn($q, $s) => $q->where('status', $s))
+            ->orderByDesc('period_end')
+            ->paginate(20);
+
+        return response()->json([
+            'success' => true,
+            'data'    => $statements->map(fn($s) => $this->formatStatement($s) + [
+                'owner_id'    => $s->owner_id,
+                'owner_name'  => $s->owner->name ?? null,
+                'owner_phone' => $s->owner->phone_number ?? null,
+            ]),
+            'pagination' => [
+                'current_page' => $statements->currentPage(),
+                'last_page'    => $statements->lastPage(),
+                'total'        => $statements->total(),
+            ],
+        ]);
+    }
+
+    // =====================================================================
+    // ADMIN: POST /admin-mobile/billing/statements/{sku}/pay
+    // Body (optional): { "payment_method": "...", "payment_reference": "..." }
+    // =====================================================================
+    public function adminPayStatement(Request $request, string $sku)
+    {
+        $data = $request->validate([
+            'payment_method'    => ['nullable', 'string', 'max:50'],
+            'payment_reference' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $statement = BillingStatement::where('sku', $sku)->first();
+        if (!$statement) {
+            return response()->json(['success' => false, 'message' => 'Statement not found'], 404);
+        }
+        if ($statement->isPaid()) {
+            return response()->json(['success' => true, 'message' => 'Statement already paid']);
+        }
+
+        $statement->markAsPaid($data['payment_method'] ?? 'manual', $data['payment_reference'] ?? null);
+
+        return response()->json([
+            'success'   => true,
+            'message'   => 'Statement marked as paid',
+            'statement' => $this->formatStatement($statement->fresh()),
         ]);
     }
 
@@ -215,6 +256,7 @@ class BillingController extends Controller
             'brand'        => $inv->proforma->brand->name ?? null,
             'car_model'    => $inv->proforma->model ?? null,
             'type'         => $inv->type,
+            'requested_by' => $inv->proforma->poster->name ?? null,
             'subtotal'     => $subtotal,
             'vat_amount'   => $vat,
             'total_amount' => $total,

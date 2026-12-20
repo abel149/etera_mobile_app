@@ -79,31 +79,20 @@ class BillingService
             return null; // per-invoice owners don't get statements
         }
 
-        // Avoid duplicate statements for the same period
-        $existing = BillingStatement::where('owner_id', $owner->id)
-            ->where('period_start', $periodStart->toDateString())
-            ->where('period_end', $periodEnd->toDateString())
-            ->first();
-
-        if ($existing) {
-            Log::info("BillingService: statement already exists for owner {$owner->id} period {$periodStart->toDateString()}");
-            return $existing;
-        }
-
         // Collect all poster_ids: owner + their employees
         $accountIds = User::where(function ($q) use ($owner) {
             $q->where('id', $owner->id)
               ->orWhere('registered_by', $owner->id);
         })->pluck('id');
 
-        // Fetch all proforma invoices in this period for this account
-        $invoices = ProformaInvoice::whereHas('proforma', function ($q) use ($accountIds, $periodStart, $periodEnd) {
-            $q->whereIn('poster_id', $accountIds)
-              ->whereBetween('created_at', [
-                  $periodStart->copy()->startOfDay(),
-                  $periodEnd->copy()->endOfDay(),
-              ]);
-        })->get();
+        // Unpaid, not-yet-billed invoices charged in this period (by charge time)
+        $invoices = ProformaInvoice::forAccount($accountIds)
+            ->billable()
+            ->whereBetween('created_at', [
+                $periodStart->copy()->startOfDay(),
+                $periodEnd->copy()->endOfDay(),
+            ])
+            ->get(['id', 'total_amount']);
 
         if ($invoices->isEmpty()) {
             return null; // nothing to bill
@@ -127,6 +116,9 @@ class BillingService
                 'status'         => 'pending',
             ]);
 
+            ProformaInvoice::whereIn('id', $invoices->pluck('id'))
+                ->update(['statement_id' => $statement->id]);
+
             DB::commit();
             Log::info("BillingService: statement {$statement->sku} created for owner {$owner->id}");
             return $statement;
@@ -147,17 +139,17 @@ class BillingService
         $period = $this->getPreviousPeriod($plan);
         $generated = 0;
 
-        $owners = User::where('billing_plan', $plan)
+        User::where('billing_plan', $plan)
             ->whereIn('role', ['garage', 'business_owner', 'others', 'individual'])
             ->where('approved', true)
-            ->get();
-
-        foreach ($owners as $owner) {
-            $stmt = $this->generateStatement($owner, $plan, $period['start'], $period['end']);
-            if ($stmt) {
-                $generated++;
-            }
-        }
+            ->chunkById(200, function ($owners) use ($plan, $period, &$generated) {
+                foreach ($owners as $owner) {
+                    $stmt = $this->generateStatement($owner, $plan, $period['start'], $period['end']);
+                    if ($stmt && $stmt->wasRecentlyCreated) {
+                        $generated++;
+                    }
+                }
+            });
 
         Log::info("BillingService: generated {$generated} {$plan} statements");
         return $generated;
@@ -181,13 +173,13 @@ class BillingService
             $q->where('id', $owner->id)->orWhere('registered_by', $owner->id);
         })->pluck('id');
 
-        $invoices = ProformaInvoice::whereHas('proforma', function ($q) use ($accountIds, $period) {
-            $q->whereIn('poster_id', $accountIds)
-              ->whereBetween('created_at', [
-                  $period['start']->copy()->startOfDay(),
-                  $period['end']->copy()->endOfDay(),
-              ]);
-        })->get();
+        $invoices = ProformaInvoice::forAccount($accountIds)
+            ->billable()
+            ->whereBetween('created_at', [
+                $period['start']->copy()->startOfDay(),
+                $period['end']->copy()->endOfDay(),
+            ])
+            ->get(['id', 'total_amount']);
 
         $subtotal    = $invoices->sum(fn($inv) => (float) $inv->total_amount / (1 + self::VAT_RATE));
         $vatAmount   = $invoices->sum(fn($inv) => (float) $inv->total_amount) - $subtotal;
