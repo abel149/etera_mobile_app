@@ -168,6 +168,7 @@ class User extends Authenticatable
     public function parentInsurance()    { return $this->belongsTo(User::class, 'parent_insurance_id'); }
     public function insuranceCost()      { return $this->hasOne(InsuranceCost::class, 'user_id'); }
     public function inboxes()            { return $this->hasMany(ProformaInbox::class, 'user_id'); }
+    public function billingStatements()  { return $this->hasMany(BillingStatement::class, 'owner_id')->latest('period_end'); }
     public function myInbox()            { return $this->hasMany(Inbox::class, 'user_id')->latest(); }
     
     // Manager-Operator Relationships
