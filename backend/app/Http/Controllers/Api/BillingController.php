@@ -140,19 +140,7 @@ class BillingController extends Controller
         $invoices = $statement->proformaInvoices()
             ->with(['proforma.brand', 'proforma.poster'])
             ->get()
-            ->map(fn($inv) => [
-                'proforma_id'    => $inv->proforma_id,
-                'file_number'    => $inv->proforma->file_number ?? null,
-                'brand'          => $inv->proforma->brand->name ?? null,
-                'car_model'      => $inv->proforma->model ?? null,
-                'type'           => $inv->type,
-                'requested_by'   => $inv->proforma->poster->name ?? null,
-                'created_at'     => $inv->created_at->toDateTimeString(),
-                'subtotal'       => round((float) $inv->total_amount / 1.15, 2),
-                'vat_amount'     => round((float) $inv->total_amount - ((float) $inv->total_amount / 1.15), 2),
-                'total_amount'   => (float) $inv->total_amount,
-                'is_paid'        => (bool) $inv->is_paid,
-            ]);
+            ->map(fn($inv) => $this->formatInvoice($inv));
 
         return response()->json([
             'success'   => true,
@@ -183,6 +171,36 @@ class BillingController extends Controller
                 'last_page'    => $statements->lastPage(),
                 'total'        => $statements->total(),
             ],
+        ]);
+    }
+
+    // =====================================================================
+    // ADMIN: GET /admin-mobile/billing/statements/{sku}
+    // Statement detail + per-proforma breakdown with who posted each file
+    // =====================================================================
+    public function adminStatementDetail(string $sku)
+    {
+        $statement = BillingStatement::with('owner:id,name,phone_number')
+            ->where('sku', $sku)
+            ->first();
+
+        if (!$statement) {
+            return response()->json(['success' => false, 'message' => 'Statement not found'], 404);
+        }
+
+        $invoices = $statement->proformaInvoices()
+            ->with(['proforma.brand', 'proforma.poster'])
+            ->get()
+            ->map(fn($inv) => $this->formatInvoice($inv));
+
+        return response()->json([
+            'success'    => true,
+            'statement'  => $this->formatStatement($statement) + [
+                'owner_id'    => $statement->owner_id,
+                'owner_name'  => $statement->owner->name ?? null,
+                'owner_phone' => $statement->owner->phone_number ?? null,
+            ],
+            'invoices'   => $invoices,
         ]);
     }
 
@@ -256,8 +274,9 @@ class BillingController extends Controller
             'brand'        => $inv->proforma->brand->name ?? null,
             'car_model'    => $inv->proforma->model ?? null,
             'type'         => $inv->type,
-            'requested_by' => $inv->proforma->poster->name ?? null,
-            'subtotal'     => $subtotal,
+            'requested_by'      => $inv->proforma->poster->name ?? null,
+            'requested_by_role' => $inv->proforma->poster->role ?? null,
+            'subtotal'          => $subtotal,
             'vat_amount'   => $vat,
             'total_amount' => $total,
             'is_paid'      => (bool) $inv->is_paid,

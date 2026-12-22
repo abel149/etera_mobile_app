@@ -253,6 +253,11 @@ class NotificationService {
         }
         break;
 
+      // ── New billing statement → home (Billing tab) ───────────────
+      case 'billing_statement_generated':
+        nav.pushNamedAndRemoveUntil('/home', (r) => false);
+        break;
+
       // ── Admin → new user pending approval ─────────────────────────
       case 'approval_pending_signup':
       case 'approval_pending_login':

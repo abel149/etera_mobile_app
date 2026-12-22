@@ -120,6 +120,7 @@ class BillingService
                 ->update(['statement_id' => $statement->id]);
 
             DB::commit();
+            $owner->notify(new \App\Notifications\BillingStatementGenerated($statement));
             Log::info("BillingService: statement {$statement->sku} created for owner {$owner->id}");
             return $statement;
 

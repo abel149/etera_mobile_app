@@ -384,6 +384,7 @@ Route::middleware(['auth:sanctum', 'role:admin,superadmin'])->prefix('admin-mobi
 
     // Billing statements (monthly/weekly plans)
     Route::get('/billing/statements',                 [BillingController::class, 'adminStatements']);
+    Route::get('/billing/statements/{sku}',           [BillingController::class, 'adminStatementDetail']);
     Route::post('/billing/statements/{sku}/pay',      [BillingController::class, 'adminPayStatement']);
 
     // Proforma management

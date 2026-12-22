@@ -687,6 +687,8 @@ class _ProformaInvoiceCard extends StatelessWidget {
     final subtotal    = (invoice['subtotal'] ?? (total - vat)).toDouble();
     final isPaid      = invoice['is_paid'] == true;
     final date        = invoice['created_at']?.toString() ?? '';
+    final requestedBy     = invoice['requested_by']?.toString() ?? '';
+    final requestedByRole = invoice['requested_by_role']?.toString() ?? '';
     final checkoutUrl = invoice['checkout_url']?.toString();
 
     return EteraCard(
@@ -719,6 +721,13 @@ class _ProformaInvoiceCard extends StatelessWidget {
               if (file.isNotEmpty)
                 Text('File #$file',
                     style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted)),
+              if (requestedBy.isNotEmpty)
+                Text(
+                  requestedByRole == 'employee'
+                      ? 'by $requestedBy (employee)'
+                      : 'by $requestedBy',
+                  style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted),
+                ),
               if (date.isNotEmpty)
                 Text(date.substring(0, 10),
                     style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted)),
