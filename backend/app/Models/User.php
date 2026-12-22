@@ -103,6 +103,8 @@ class User extends Authenticatable
         'shop_garage',
         'terms_agreed_at',
         'device_token',
+        'billing_plan',
+        'billing_cycle_start',
     ];
 
     protected $hidden = [
