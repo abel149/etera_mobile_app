@@ -38,6 +38,7 @@ class _GarageHomeScreenState extends State<GarageHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
+    final isEmployee = user?.role == 'employee';
 
     final tabs = [
       GarageDashboardTab(
@@ -98,26 +99,28 @@ class _GarageHomeScreenState extends State<GarageHomeScreen> {
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'employees',
-                child: Row(
-                  children: [
-                    Icon(Icons.group_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Employees'),
-                  ],
+              if (!isEmployee)
+                const PopupMenuItem(
+                  value: 'employees',
+                  child: Row(
+                    children: [
+                      Icon(Icons.group_outlined, size: 18),
+                      SizedBox(width: 10),
+                      Text('Employees'),
+                    ],
+                  ),
                 ),
-              ),
-              const PopupMenuItem(
-                value: 'billing',
-                child: Row(
-                  children: [
-                    Icon(Icons.receipt_long_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Billing'),
-                  ],
+              if (!isEmployee)
+                const PopupMenuItem(
+                  value: 'billing',
+                  child: Row(
+                    children: [
+                      Icon(Icons.receipt_long_outlined, size: 18),
+                      SizedBox(width: 10),
+                      Text('Billing'),
+                    ],
+                  ),
                 ),
-              ),
               PopupMenuItem(
                 value: 'logout',
                 child: Row(

@@ -135,6 +135,7 @@ class _InsuranceHomeScreenState extends State<InsuranceHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
+    final isEmployee = user?.role == 'employee';
 
     final tabs = [
       InsuranceDashboardTab(
@@ -143,32 +144,33 @@ class _InsuranceHomeScreenState extends State<InsuranceHomeScreen> {
       ),
       InsuranceProformasTab(refreshTrigger: _refreshNotifier),
       const InsuranceBalanceTab(),
-      const InsurancePartnersTab(),
-      const InsuranceBillingTab(),
-      const InsuranceEmployeesTab(),
+      if (!isEmployee) const InsurancePartnersTab(),
+      if (!isEmployee) const InsuranceBillingTab(),
+      if (!isEmployee) const InsuranceEmployeesTab(),
     ];
 
-    const navItems = [
-      BottomNavigationBarItem(
+    final navItems = [
+      const BottomNavigationBarItem(
         icon: Icon(Icons.dashboard_outlined),
         activeIcon: Icon(Icons.dashboard),
         label: 'Dashboard',
       ),
-      BottomNavigationBarItem(
+      const BottomNavigationBarItem(
         icon: Icon(Icons.receipt_long_outlined),
         activeIcon: Icon(Icons.receipt_long),
         label: 'Files',
       ),
-      BottomNavigationBarItem(
+      const BottomNavigationBarItem(
         icon: Icon(Icons.account_balance_wallet_outlined),
         activeIcon: Icon(Icons.account_balance_wallet),
         label: 'Balance',
       ),
-      BottomNavigationBarItem(
-        icon: Icon(Icons.people_outline),
-        activeIcon: Icon(Icons.people),
-        label: 'Partners',
-      ),
+      if (!isEmployee)
+        const BottomNavigationBarItem(
+          icon: Icon(Icons.people_outline),
+          activeIcon: Icon(Icons.people),
+          label: 'Partners',
+        ),
     ];
 
     final showFab = _currentIndex == 0 || _currentIndex == 1;
@@ -218,30 +220,33 @@ class _InsuranceHomeScreenState extends State<InsuranceHomeScreen> {
               }
             },
             itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'billing',
-                child: Row(children: [
-                  Icon(Icons.receipt_outlined, size: 18, color: EteraTheme.green),
-                  const SizedBox(width: 10),
-                  const Text('Billing', style: TextStyle(fontWeight: FontWeight.w600)),
-                ]),
-              ),
-              PopupMenuItem(
-                value: 'employees',
-                child: Row(children: [
-                  Icon(Icons.people_outline, size: 18, color: EteraTheme.green),
-                  const SizedBox(width: 10),
-                  const Text('Employees', style: TextStyle(fontWeight: FontWeight.w600)),
-                ]),
-              ),
-              PopupMenuItem(
-                value: 'encryption',
-                child: Row(children: [
-                  Icon(Icons.lock_outlined, size: 18, color: EteraTheme.green),
-                  const SizedBox(width: 10),
-                  const Text('Encryption', style: TextStyle(fontWeight: FontWeight.w600)),
-                ]),
-              ),
+              if (!isEmployee)
+                PopupMenuItem(
+                  value: 'billing',
+                  child: Row(children: [
+                    Icon(Icons.receipt_outlined, size: 18, color: EteraTheme.green),
+                    const SizedBox(width: 10),
+                    const Text('Billing', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              if (!isEmployee)
+                PopupMenuItem(
+                  value: 'employees',
+                  child: Row(children: [
+                    Icon(Icons.people_outline, size: 18, color: EteraTheme.green),
+                    const SizedBox(width: 10),
+                    const Text('Employees', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              if (!isEmployee)
+                PopupMenuItem(
+                  value: 'encryption',
+                  child: Row(children: [
+                    Icon(Icons.lock_outlined, size: 18, color: EteraTheme.green),
+                    const SizedBox(width: 10),
+                    const Text('Encryption', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
+                ),
               PopupMenuItem(
                 value: 'profile',
                 child: Row(children: [

@@ -38,6 +38,13 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
   }
 
   Future<void> _loadEmployees() async {
+    if (!mounted) return;
+    final isEmployee =
+        context.read<AuthProvider>().user?.role == 'employee';
+    if (isEmployee) {
+      setState(() => _loadingEmployees = false);
+      return;
+    }
     setState(() => _loadingEmployees = true);
     final res = await ShopService.getEmployees();
     if (!mounted) return;
@@ -151,6 +158,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
+    final isEmployee = user?.role == 'employee';
 
     return Scaffold(
       body: RefreshIndicator(
@@ -199,62 +207,64 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
             ),
             const SizedBox(height: 24),
 
-            // ── Employees ──────────────────────────────────────────────
-            Row(children: [
-              const Text('Employees', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: _showAddEmployeeSheet,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add'),
-                style: TextButton.styleFrom(foregroundColor: EteraTheme.green),
-              ),
-            ]),
-            const SizedBox(height: 8),
-            if (_loadingEmployees)
-              const Center(child: Padding(
-                padding: EdgeInsets.all(24),
-                child: CircularProgressIndicator(color: EteraTheme.green),
-              ))
-            else if (_employees.isEmpty)
-              EteraCard(
-                child: const Row(children: [
-                  Icon(Icons.group_outlined, color: EteraTheme.textMuted),
-                  SizedBox(width: 12),
-                  Text('No employees yet.', style: TextStyle(color: EteraTheme.textMuted)),
-                ]),
-              )
-            else
-              ...(_employees.map((e) {
-                final emp = Map<String, dynamic>.from(e as Map);
-                final empId = emp['id'] as int? ?? 0;
-                return EteraCard(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: Row(children: [
-                    CircleAvatar(
-                      radius: 18,
-                      backgroundColor: EteraTheme.green.withValues(alpha: 0.12),
-                      child: Text(
-                        (emp['name']?.toString() ?? 'E')[0].toUpperCase(),
-                        style: const TextStyle(color: EteraTheme.green, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(emp['name']?.toString() ?? '—',
-                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                      if ((emp['phone']?.toString() ?? '').isNotEmpty)
-                        Text(emp['phone'].toString(),
-                            style: const TextStyle(fontSize: 12, color: EteraTheme.textMuted)),
-                    ])),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: EteraTheme.error, size: 20),
-                      onPressed: () => _deleteEmployee(empId),
-                      tooltip: 'Remove',
-                    ),
+            // ── Employees (hidden for employee accounts) ──────────────
+            if (!isEmployee) ...[
+              Row(children: [
+                const Text('Employees', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _showAddEmployeeSheet,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add'),
+                  style: TextButton.styleFrom(foregroundColor: EteraTheme.green),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              if (_loadingEmployees)
+                const Center(child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(color: EteraTheme.green),
+                ))
+              else if (_employees.isEmpty)
+                EteraCard(
+                  child: const Row(children: [
+                    Icon(Icons.group_outlined, color: EteraTheme.textMuted),
+                    SizedBox(width: 12),
+                    Text('No employees yet.', style: TextStyle(color: EteraTheme.textMuted)),
                   ]),
-                );
-              })),
+                )
+              else
+                ...(_employees.map((e) {
+                  final emp = Map<String, dynamic>.from(e as Map);
+                  final empId = emp['id'] as int? ?? 0;
+                  return EteraCard(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Row(children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: EteraTheme.green.withValues(alpha: 0.12),
+                        child: Text(
+                          (emp['name']?.toString() ?? 'E')[0].toUpperCase(),
+                          style: const TextStyle(color: EteraTheme.green, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(emp['name']?.toString() ?? '—',
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                        if ((emp['phone']?.toString() ?? '').isNotEmpty)
+                          Text(emp['phone'].toString(),
+                              style: const TextStyle(fontSize: 12, color: EteraTheme.textMuted)),
+                      ])),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, color: EteraTheme.error, size: 20),
+                        onPressed: () => _deleteEmployee(empId),
+                        tooltip: 'Remove',
+                      ),
+                    ]),
+                  );
+                })),
+            ],
             const SizedBox(height: 24),
 
             // ── Logout ────────────────────────────────────────────────

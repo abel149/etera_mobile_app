@@ -28,10 +28,27 @@ class GarageController extends Controller
 {
     use HasEmployeeManagement;
 
+    /** Company scope: the garage account (balance, inbox feed, billing). */
     private function getOwnerId(): int
     {
         $user = auth()->user();
         return $user->registered_by ?? $user->id;
+    }
+
+    /** Personal scope: the logged-in user's own work (owner or employee). */
+    private function personalId(): int
+    {
+        return (int) auth()->id();
+    }
+
+    /** All account ids under this garage (owner + employees). */
+    private function companyIds(): array
+    {
+        $ownerId = $this->getOwnerId();
+        return User::where('id', $ownerId)
+            ->orWhere('registered_by', $ownerId)
+            ->pluck('id')
+            ->all();
     }
 
     public function dashboard()
@@ -39,10 +56,12 @@ class GarageController extends Controller
         $ownerId = $this->getOwnerId();
         $owner   = User::find($ownerId);
 
+        // Own applications only — employees see their own work, not the owner's
         $applications = ProformaApplication::with('proforma')
-            ->where('application_by', $ownerId)
+            ->where('application_by', $this->personalId())
             ->get();
 
+        // Inbox is a shared company feed (proformas available to bid on)
         $inboxCount = Inbox::where('user_id', $ownerId)->count();
 
         return response()->json([
@@ -66,10 +85,8 @@ class GarageController extends Controller
 
     public function myApplications()
     {
-        $ownerId = $this->getOwnerId();
-
         $applications = ProformaApplication::with(['proforma.brand', 'proforma.parts'])
-            ->where('application_by', $ownerId)
+            ->where('application_by', $this->personalId())
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -119,7 +136,8 @@ class GarageController extends Controller
 
         Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
 
-        $alreadyApplied = ProformaApplication::where('application_by', $ownerId)
+        // Company-wide: if anyone from this garage already applied, show as applied
+        $alreadyApplied = ProformaApplication::whereIn('application_by', $this->companyIds())
             ->where('proforma_id', $proforma->id)
             ->exists();
 
@@ -144,12 +162,13 @@ class GarageController extends Controller
             return response()->json(['success' => false, 'message' => 'Proforma not found or no longer accepting applications'], 404);
         }
 
-        $alreadyApplied = ProformaApplication::where('application_by', $ownerId)
+        // Company-wide duplicate check — one bid per garage, whoever submits it
+        $alreadyApplied = ProformaApplication::whereIn('application_by', $this->companyIds())
             ->where('proforma_id', $proforma->id)
             ->exists();
 
         if ($alreadyApplied) {
-            return response()->json(['success' => false, 'message' => 'You have already applied to this proforma'], 422);
+            return response()->json(['success' => false, 'message' => 'Your garage has already applied to this proforma'], 422);
         }
 
         // Determine whether this proforma requires encrypted submissions
@@ -185,7 +204,7 @@ class GarageController extends Controller
 
                 $application = ProformaApplication::create([
                     'proforma_id'         => $proforma->id,
-                    'application_by'      => $ownerId,
+                    'application_by'      => $this->personalId(),
                     'from'                => $fromRole,
                     'amount'              => $finalAmount,
                     'discount'            => $discount,
@@ -218,7 +237,7 @@ class GarageController extends Controller
 
                 $application = ProformaApplication::create([
                     'proforma_id'    => $proforma->id,
-                    'application_by' => $ownerId,
+                    'application_by' => $this->personalId(),
                     'from'           => $fromRole,
                     'amount'         => $finalAmount,
                     'discount'       => $discount,
@@ -278,10 +297,8 @@ class GarageController extends Controller
 
     public function myFiles()
     {
-        $ownerId = $this->getOwnerId();
-
         $proformas = Proforma::with('brand')
-            ->where('poster_id', $ownerId)
+            ->where('poster_id', $this->personalId())
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -315,8 +332,8 @@ class GarageController extends Controller
             'voice_note'            => ['nullable', 'string'],
         ]);
 
-        $ownerId = $this->getOwnerId();
-        $owner   = User::find($ownerId);
+        $personalId = $this->personalId();
+        $owner      = auth()->user();
 
         DB::beginTransaction();
         try {
@@ -327,8 +344,8 @@ class GarageController extends Controller
             $timerExpiresAt = $isEteraChereta ? now()->addMinutes($timerMinutes) : null;
 
             $proforma = Proforma::create([
-                'poster_id'                  => $ownerId,
-                'file_number'                => 'GR' .'-'. $ownerId,
+                'poster_id'                  => $personalId,
+                'file_number'                => 'GR' .'-'. $personalId,
                 'car_brand_id'               => $validated['brand_id'],
                 'car_type'                   => $validated['car_type'],
                 'customer_name'              => $owner->name,
@@ -403,8 +420,7 @@ class GarageController extends Controller
 
     public function requestClose($id)
     {
-        $ownerId  = $this->getOwnerId();
-        $proforma = Proforma::where('id', $id)->where('poster_id', $ownerId)->first();
+        $proforma = Proforma::where('id', $id)->where('poster_id', $this->personalId())->first();
 
         if (!$proforma) {
             return response()->json(['success' => false, 'message' => 'Proforma not found'], 404);
@@ -421,10 +437,8 @@ class GarageController extends Controller
 
     public function receivedProformas()
     {
-        $ownerId = $this->getOwnerId();
-
         $proformas = Proforma::with('brand')
-            ->where('poster_id', $ownerId)
+            ->where('poster_id', $this->personalId())
             ->where('status', 'completed')
             ->orderBy('created_at', 'desc')
             ->paginate(10);
