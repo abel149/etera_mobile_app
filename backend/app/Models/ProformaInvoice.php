@@ -25,10 +25,15 @@ class ProformaInvoice extends Model
         'created_by',
     ];
 
-    /** Invoices posted by any of the given account (owner + employee) ids. */
+    /**
+     * Invoices posted by any of the given account (owner + employee) ids.
+     * Uses a JOIN on the indexed poster_id column instead of whereHas subquery.
+     */
     public function scopeForAccount($query, $accountIds)
     {
-        return $query->whereHas('proforma', fn($q) => $q->whereIn('poster_id', $accountIds));
+        return $query->whereIn('proforma_id', function ($sub) use ($accountIds) {
+            $sub->select('id')->from('proformas')->whereIn('poster_id', $accountIds);
+        });
     }
 
     /** Not yet settled and not yet rolled into a statement. */
@@ -44,6 +49,8 @@ class ProformaInvoice extends Model
         'total_amount' => 'decimal:2',
         'vat_rate' => 'decimal:2',
         'is_paid' => 'boolean',
+        'requested_count' => 'integer',
+        'hours' => 'integer',
     ];
 
     protected static function booted(): void

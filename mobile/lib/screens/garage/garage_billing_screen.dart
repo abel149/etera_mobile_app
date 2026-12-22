@@ -774,7 +774,7 @@ class _ProformaInvoiceCard extends StatelessWidget {
                 ));
               },
               icon: const Icon(Icons.payment_outlined, size: 16),
-              label: const Text('Pay Now',
+              label: const Text('Pending Payment',
                   style: TextStyle(fontWeight: FontWeight.w600)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: EteraTheme.green,

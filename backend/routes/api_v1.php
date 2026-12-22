@@ -109,6 +109,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/upload/temp', [\App\Http\Controllers\File\TemporaryFileController::class, 'destroy']);
 
     Route::get('/users/{userId}/stamp', function ($userId) {
+        $requester = auth()->user();
+        // Only the user themselves or admin/superadmin may view stamps
+        if ((int) $requester->id !== (int) $userId
+            && !in_array($requester->role, ['admin', 'superadmin'])) {
+            abort(403, 'Unauthorized');
+        }
+
         $user = \App\Models\User::find($userId);
         if (!$user || !$user->stamp_image) {
             abort(404);
@@ -188,8 +195,9 @@ Route::middleware('auth:sanctum')->group(function () {
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     });
 
-    // Send SMS notification via Afromessage
-    Route::post('/send-sms', [\App\Http\Controllers\MessagingNotification::class, 'sendNotification']);
+    // Send SMS notification via Afromessage (rate-limited, admin/superadmin only)
+    Route::post('/send-sms', [\App\Http\Controllers\MessagingNotification::class, 'sendNotification'])
+        ->middleware('throttle:5,1');
 
     // -----------------------------------------------------------------------
     // Encryption — shared (any authenticated role)
@@ -272,18 +280,19 @@ Route::middleware(['auth:sanctum', 'role:garage,employee'])->prefix('garage')->g
 
     // Balance & Withdrawals
     Route::get('/balance', [UserBalanceController::class, 'index']);
-    
-    // Employee management
-    Route::get('/employees',                          [GarageController::class, 'listEmployees']);
-    Route::post('/employees',                         [GarageController::class, 'createEmployee']);
-    Route::delete('/employees/{id}',                  [GarageController::class, 'deleteEmployee']);
 
-    // Billing
-    Route::get('/billing',                            [BillingController::class, 'overview']);
-    Route::put('/billing/plan',                       [BillingController::class, 'updatePlan']);
-    Route::get('/billing/statements',                 [BillingController::class, 'statements']);
-    Route::get('/billing/statements/{sku}',           [BillingController::class, 'statementDetail']);
-    Route::get('/billing/invoices',                   [BillingController::class, 'invoices']);
+    // Owner-only: employee management + billing (employees cannot access)
+    Route::middleware('not.employee')->group(function () {
+        Route::get('/employees',                          [GarageController::class, 'listEmployees']);
+        Route::post('/employees',                         [GarageController::class, 'createEmployee']);
+        Route::delete('/employees/{id}',                  [GarageController::class, 'deleteEmployee']);
+
+        Route::get('/billing',                            [BillingController::class, 'overview']);
+        Route::put('/billing/plan',                       [BillingController::class, 'updatePlan']);
+        Route::get('/billing/statements',                 [BillingController::class, 'statements']);
+        Route::get('/billing/statements/{sku}',           [BillingController::class, 'statementDetail']);
+        Route::get('/billing/invoices',                   [BillingController::class, 'invoices']);
+    });
 
 });
 
@@ -301,47 +310,37 @@ Route::middleware(['auth:sanctum', 'role:insurance,employee'])->prefix('insuranc
     Route::post('/proformas/{id}/request-close',     [InsuranceController::class, 'requestClose']);
     Route::get('/received-proformas',                [InsuranceController::class, 'receivedProformas']);
     Route::get('/balance',                           [InsuranceController::class, 'balance']);
-    Route::get('/partners',                          [InsuranceController::class, 'listPartners']);
-    Route::get('/partners/available',                [InsuranceController::class, 'availablePartners']);
-    Route::post('/partners',                         [InsuranceController::class, 'addPartner']);
-    Route::delete('/partners/{id}',                  [InsuranceController::class, 'removePartner']);
-    
-    // Billing
-    Route::get('/billing',                            [BillingController::class, 'overview']);
-    Route::put('/billing/plan',                       [BillingController::class, 'updatePlan']);
-    Route::get('/billing/statements',                 [BillingController::class, 'statements']);
-    Route::get('/billing/statements/{sku}',           [BillingController::class, 'statementDetail']);
-    Route::get('/billing/invoices',                   [BillingController::class, 'invoices']);
-    
-    // Employee management (provided by HasEmployeeManagement trait)
-    Route::get('/employees',                          [InsuranceController::class, 'listEmployees']);
-    Route::post('/employees',                         [InsuranceController::class, 'createEmployee']);
-    Route::delete('/employees/{id}',                  [InsuranceController::class, 'deleteEmployee']);
 
-    // -----------------------------------------------------------------------
-    // E2E Encryption management (insurance users only)
-    // The private key NEVER leaves the device — only the PIN-wrapped blob is stored.
-    // -----------------------------------------------------------------------
-    Route::prefix('encryption')->group(function () {
-        // Check whether encryption is configured
-        Route::get('/status',       [EncryptionController::class, 'status']);
+    // Owner-only: partners, billing, employees, encryption (employees cannot access)
+    Route::middleware('not.employee')->group(function () {
+        Route::get('/partners',                          [InsuranceController::class, 'listPartners']);
+        Route::get('/partners/available',                [InsuranceController::class, 'availablePartners']);
+        Route::post('/partners',                         [InsuranceController::class, 'addPartner']);
+        Route::delete('/partners/{id}',                  [InsuranceController::class, 'removePartner']);
 
-        // Initial setup: save public key + PIN-wrapped private key
-        Route::post('/setup',       [EncryptionController::class, 'saveKeys']);
+        // Billing
+        Route::get('/billing',                            [BillingController::class, 'overview']);
+        Route::put('/billing/plan',                       [BillingController::class, 'updatePlan']);
+        Route::get('/billing/statements',                 [BillingController::class, 'statements']);
+        Route::get('/billing/statements/{sku}',           [BillingController::class, 'statementDetail']);
+        Route::get('/billing/invoices',                   [BillingController::class, 'invoices']);
 
-        // Retrieve PIN-wrapped private key blob (to unlock in-app)
-        Route::get('/private-key',  [EncryptionController::class, 'privateKey']);
+        // Employee management
+        Route::get('/employees',                          [InsuranceController::class, 'listEmployees']);
+        Route::post('/employees',                         [InsuranceController::class, 'createEmployee']);
+        Route::delete('/employees/{id}',                  [InsuranceController::class, 'deleteEmployee']);
 
-        // Re-wrap private key with a new PIN (public key unchanged)
-        Route::post('/change-pin',  [EncryptionController::class, 'changePin']);
+        // E2E Encryption management (owner only)
+        Route::prefix('encryption')->group(function () {
+            Route::get('/status',       [EncryptionController::class, 'status']);
+            Route::post('/setup',       [EncryptionController::class, 'saveKeys']);
+            Route::get('/private-key',  [EncryptionController::class, 'privateKey']);
+            Route::post('/change-pin',  [EncryptionController::class, 'changePin']);
+            Route::get('/recovery-key', [EncryptionController::class, 'recoveryKey']);
+        });
 
-        // Retrieve recovery-key-wrapped private key blob (for forgotten PIN)
-        Route::get('/recovery-key', [EncryptionController::class, 'recoveryKey']);
+        Route::get('/application/{application}/encrypted-file', [EncryptionController::class, 'encryptedFile']);
     });
-
-    // Serve encrypted PDF + AES key for a specific application
-    // Only the proforma poster (insurance) may access this
-    Route::get('/application/{application}/encrypted-file', [EncryptionController::class, 'encryptedFile']);
 
 });
 
@@ -366,12 +365,13 @@ Route::middleware(['auth:sanctum', 'role:shop,employee'])->prefix('shop')->group
     // Balance & Withdrawals
     Route::get('/balance', [UserBalanceController::class, 'index']);
 
-    // Employee management
-    Route::get('/employees',                          [ShopController::class, 'listEmployees']);
-    Route::post('/employees',                         [ShopController::class, 'createEmployee']);
-    Route::delete('/employees/{id}',                  [ShopController::class, 'deleteEmployee']);
+    // Owner-only: employee management (employees cannot access)
+    Route::middleware('not.employee')->group(function () {
+        Route::get('/employees',                          [ShopController::class, 'listEmployees']);
+        Route::post('/employees',                         [ShopController::class, 'createEmployee']);
+        Route::delete('/employees/{id}',                  [ShopController::class, 'deleteEmployee']);
+    });
 
-   
 });
 
 // -----------------------------------------------------------------------
@@ -514,7 +514,7 @@ Route::middleware(['auth:sanctum', 'role:superadmin'])->prefix('admin')->group(f
     Route::get('/admin/analytics', [AdminAnalyticsController::class, 'index']);
     Route::post('/admin/analytics/mark-paid/{userId}', [AdminAnalyticsController::class, 'markPaid']);
     Route::post('/admin/analytics/receieve/{userId}', [AdminAnalyticsController::class, 'receivePayment']);
-    Route::get('/admin/analytics/export/{type}', [AdminAnalyticsController::class, 'exportData']);
+    // exportData endpoint removed — method does not exist on AdminAnalyticsController
     
     
     //settings

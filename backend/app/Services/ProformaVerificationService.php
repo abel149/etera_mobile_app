@@ -13,30 +13,42 @@ use App\Models\{
     User
 };
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ProformaVerificationService
 {
+    private const VAT_RATE = 0.15;
+
     public function verify(Proforma $proforma)
     {
         Log::info('Verification started', ['proforma_id' => $proforma->id]);
 
-        $vatRate = 0.15;
-        $rows = [];
-
-        // Fetch latest costs
+        // --- Fetch lookup data before the transaction (read-only) ---
         $latestCost = Cost::latest()->first();
         if (!$latestCost) {
             Log::error('No cost data available');
             throw new \Exception('No cost data available');
         }
-        Log::info('Latest cost fetched', ['cost_id' => $latestCost->id]);
 
-        // Invoices are born paid only for per_invoice accounts (admin verifies
-        // payment at send-to-owner). monthly/weekly accounts pay via statement.
-        // The plan lives on the owner — employees resolve through registered_by.
+        $commissions = Commission::first();
+
+        // --- All writes happen inside a single transaction ---
+        DB::transaction(function () use ($proforma, $latestCost, $commissions) {
+
+        // Lock the proforma row to prevent concurrent verify attempts
+        $proforma = Proforma::where('id', $proforma->id)->lockForUpdate()->first();
+        if (!$proforma || $proforma->status === 'completed') {
+            Log::info('Verification skipped — already completed or missing', ['proforma_id' => $proforma?->id]);
+            return;
+        }
+
+        $vatRate = self::VAT_RATE;
+        $rows = [];
+
+        // Invoices are born paid only for per_invoice accounts
         $billingOwner = $proforma->poster && $proforma->poster->registered_by
-            ? \App\Models\User::find($proforma->poster->registered_by)
+            ? User::find($proforma->poster->registered_by)
             : $proforma->poster;
         $bornPaid = ($billingOwner->billing_plan ?? 'per_invoice') === 'per_invoice';
 
@@ -59,8 +71,6 @@ class ProformaVerificationService
 
         Log::info('Proforma type determined', ['type' => $type]);
 
-        // Load commission rates
-        $commissions = Commission::first();
         $shopPay = $commissions?->shopPay ?? 0;
         $garagePay = $commissions?->garagePay ?? 0;
         $operatorPay = $commissions?->operatorPay ?? 0;
@@ -73,8 +83,10 @@ class ProformaVerificationService
             'othersPay' => $othersPay
         ]);
 
-        // Fetch applications
-        $applications = ProformaApplication::where('proforma_id', $proforma->id)->get();
+        // Fetch applications (eager-load user to avoid N+1)
+        $applications = ProformaApplication::where('proforma_id', $proforma->id)
+            ->with('applicationBy')
+            ->get();
         $count = $applications->count();
         Log::info('Proforma applications fetched', ['count' => $count]);
 
@@ -129,6 +141,7 @@ class ProformaVerificationService
             Log::info('Insurance proforma invoice row created', ['total' => $total]);
 
             // Commission for shops/garages (POSITIVE - they earned money)
+            $totalPartsCount = $proforma->parts()->count(); // hoist outside loop
             foreach ($applications as $app) {
                 $user = $app->applicationBy;
                 if (!$user) continue;
@@ -145,7 +158,7 @@ class ProformaVerificationService
 
                     // Fall back to actual data if the tracked counters are missing (0)
                     if ($totalParts <= 0) {
-                        $totalParts = $proforma->parts()->count();
+                        $totalParts = $totalPartsCount;
                     }
 
                     if ($filledParts <= 0 && $totalParts > 0) {
@@ -236,86 +249,91 @@ class ProformaVerificationService
         }
         Log::info('Proforma invoice saved', ['rows' => count($savedInvoices)]);
 
-        // -------------------
-        // SEND INVOICE LINK EMAIL
-        // -------------------
-        if (!empty($savedInvoices)) {
-            $invoice = $savedInvoices[0];
-            $recipientEmail = $proforma->customer_email ?? $proforma->poster?->email;
-
-            if ($recipientEmail && \App\Models\EmailSetting::isEnabled('proforma_completed')) {
-                try {
-                    $invoiceUrl = url("/transaction/{$invoice->sku}");
-
-                    \Illuminate\Support\Facades\Mail::raw(
-                        "etera – Your Proforma is Complete!\n\n" .
-                        "Dear Customer,\n\n" .
-                        "Your proforma #{$proforma->file_number} has been completed successfully.\n\n" .
-                        "Your invoice (SKU: {$invoice->sku}) is now available.\n" .
-                        "View your full invoice here: {$invoiceUrl}\n\n" .
-                        "Thank you for using etera!",
-                        function ($message) use ($proforma, $recipientEmail, $invoice) {
-                            $message->to($recipientEmail)
-                                    ->subject("etera – Invoice for Proforma #{$proforma->file_number} (SKU: {$invoice->sku})");
-                        }
-                    );
-
-                    \App\Models\SentEmail::log(
-                        'proforma_completed',
-                        $recipientEmail,
-                        $proforma->customer_name,
-                        $proforma->poster?->id,
-                        $proforma->id,
-                        "ETERA – Invoice for Proforma #{$proforma->file_number}",
-                        'sent'
-                    );
-                } catch (\Throwable $emailEx) {
-                    Log::warning('Failed to send invoice link email', [
-                        'proforma_id' => $proforma->id,
-                        'error' => $emailEx->getMessage(),
-                    ]);
-                    try {
-                        \App\Models\SentEmail::log(
-                            'proforma_completed',
-                            $recipientEmail,
-                            $proforma->customer_name,
-                            $proforma->poster?->id,
-                            $proforma->id,
-                            "ETERA – Invoice for Proforma #{$proforma->file_number}",
-                            'failed',
-                            $emailEx->getMessage()
-                        );
-                    } catch (\Throwable $logEx) {}
-                }
-            }
-        }
+        // Email is sent after commit — see sendInvoiceEmail()
 
         // -------------------
-        // WALLET TRANSACTION FOR POSTER (Customer pays - DEBIT for them)
+        // WALLET TRANSACTION FOR POSTER (Customer pays — DEBIT)
         // -------------------
         $invoiceTotal = collect($rows)->sum('total_amount');
-        if ($invoiceTotal > 0 && $proforma->poster) {
-            // Customer is charged (DEBIT - negative)
+
+        // Idempotency: skip wallet debit if an invoice transaction already exists
+        $alreadyDebited = \App\Models\Transaction::where('reference_type', Proforma::class)
+            ->where('reference_id', $proforma->id)
+            ->where('type', 'invoice')
+            ->exists();
+
+        if ($invoiceTotal > 0 && $proforma->poster && !$alreadyDebited) {
+            // WalletService convention: negative = debit, positive = credit
             app(WalletService::class)->processTransaction(
                 $proforma->poster,
-                $invoiceTotal,
+                -$invoiceTotal,     // NEGATIVE — customer is charged
                 'invoice',
                 'Invoice for Proforma #' . $proforma->id,
                 $proforma
             );
             Log::info('Invoice wallet transaction processed for poster', [
                 'poster_id' => $proforma->poster->id,
-                'total' => $invoiceTotal
+                'total' => $invoiceTotal,
             ]);
-
-            // MIRROR: Admin receives revenue (CREDIT - positive)
-          
         }
 
         $proforma->update(['status' => 'completed']);
         $proforma->verify();
 
         Log::info('Verification completed', ['proforma_id' => $proforma->id]);
+
+        }); // end DB::transaction
+
+        // --- After-commit work: send email (non-critical) ---
+        $this->sendInvoiceEmail($proforma);
+    }
+
+    /**
+     * Send the invoice-link email after verification (outside the DB transaction).
+     */
+    private function sendInvoiceEmail(Proforma $proforma): void
+    {
+        $invoice = ProformaInvoice::where('proforma_id', $proforma->id)->first();
+        if (!$invoice) {
+            return;
+        }
+
+        $recipientEmail = $proforma->customer_email ?? $proforma->poster?->email;
+        if (!$recipientEmail || !\App\Models\EmailSetting::isEnabled('proforma_completed')) {
+            return;
+        }
+
+        try {
+            $invoiceUrl = url("/transaction/{$invoice->sku}");
+
+            \Illuminate\Support\Facades\Mail::raw(
+                "etera – Your Proforma is Complete!\n\n" .
+                "Dear Customer,\n\n" .
+                "Your proforma #{$proforma->file_number} has been completed successfully.\n\n" .
+                "Your invoice (SKU: {$invoice->sku}) is now available.\n" .
+                "View your full invoice here: {$invoiceUrl}\n\n" .
+                "Thank you for using etera!",
+                function ($message) use ($proforma, $recipientEmail, $invoice) {
+                    $message->to($recipientEmail)
+                            ->subject("etera – Invoice for Proforma #{$proforma->file_number} (SKU: {$invoice->sku})");
+                }
+            );
+
+            \App\Models\SentEmail::log(
+                'proforma_completed',
+                $recipientEmail,
+                $proforma->customer_name,
+                $proforma->poster?->id,
+                $proforma->id,
+                "ETERA – Invoice for Proforma #{$proforma->file_number}",
+                'sent'
+            );
+        } catch (\Throwable $emailEx) {
+            Log::warning('Failed to send invoice link email', [
+                'proforma_id' => $proforma->id,
+                'error' => $emailEx->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -367,10 +385,10 @@ class ProformaVerificationService
                 'paiduser_id' => $paid->id
             ]);
 
-            // 2. User Transaction: Commission is CREDIT (positive - they earned money)
+            // 2. User Transaction: Commission is CREDIT (positive = money they earned)
             app(WalletService::class)->processTransaction(
                 $user,
-                -$amount,  // POSITIVE - money they earned
+                $amount,   // POSITIVE — credit to their wallet
                 'commission',
                 "{$description} for Proforma #{$proforma->id}",
                 $paid

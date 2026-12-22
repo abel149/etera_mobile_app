@@ -28,6 +28,12 @@ class Proforma extends Model implements HasMedia
         'close_request' => 'boolean',
         'insured' => 'boolean',
         'call_customer' => 'boolean',
+        'verified' => 'boolean',
+        'is_new' => 'boolean',
+        'required_number_of_shops' => 'integer',
+        'required_number_of_garages' => 'integer',
+        'insurance_shop_quota' => 'integer',
+        'insurance_garage_quota' => 'integer',
     ];
 
     protected static function booted(): void

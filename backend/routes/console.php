@@ -7,5 +7,5 @@ Schedule::command('proformas:close-expired')->everyMinute();
 
 // Generate billing statements for the previous period (idempotent — skips
 // owners that already have a statement for the period)
-Schedule::command('billing:generate monthly')->daily();
-Schedule::command('billing:generate weekly')->daily();
+Schedule::command('billing:generate monthly')->daily()->withoutOverlapping();
+Schedule::command('billing:generate weekly')->daily()->withoutOverlapping();

@@ -4,18 +4,23 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class WithdrawalRequest extends Model
 {
     use HasFactory;
 
-    protected $guarded = [];
+    protected $fillable = [
+        'from',
+        'amount',
+        'bank_name',
+        'account_number',
+        'status',
+    ];
 
-
-    public function from()
-    {
-        return $this->belongsTo(User::class, 'from');
-    }
+    protected $casts = [
+        'amount' => 'decimal:2',
+    ];
 
     public function owner()
     {
@@ -27,20 +32,28 @@ class WithdrawalRequest extends Model
         return $query->where('status', 'pending');
     }
 
-    public function approve()
+    /**
+     * Approve the withdrawal — atomically deducts balance.
+     * Returns true on success, throws on insufficient balance.
+     */
+    public function approve(): bool
     {
-        $this->status = 'approved';
-        if ($this->owner->balance < $this->amount) {
-            return redirect()->back()->with('error', 'Insufficient balance to approve this withdrawal request');
-        }
-        $this->owner->balance -= $this->amount;
-        $this->owner->save();
-        $this->save();
+        return DB::transaction(function () {
+            $owner = User::where('id', $this->from)->lockForUpdate()->first();
+
+            if (!$owner || $owner->balance < $this->amount) {
+                throw new \RuntimeException('Insufficient balance to approve this withdrawal request');
+            }
+
+            $owner->decrement('balance', $this->amount);
+            $this->update(['status' => 'approved']);
+
+            return true;
+        });
     }
 
-    public function reject()
+    public function reject(): void
     {
-        $this->status = 'rejected';
-        $this->save();
+        $this->update(['status' => 'rejected']);
     }
 }

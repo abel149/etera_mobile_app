@@ -178,7 +178,7 @@ class AuthController extends Controller
      */
     public function markNotificationsRead(Request $request)
     {
-        $request->user()->unreadNotifications->markAsRead();
+        $request->user()->unreadNotifications()->update(['read_at' => now()]);
         return response()->json(['success' => true, 'message' => 'Marked as read.']);
     }
 

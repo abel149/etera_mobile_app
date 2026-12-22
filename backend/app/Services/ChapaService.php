@@ -12,7 +12,7 @@ class ChapaService
     public function __construct()
     {
         $this->baseUrl = config('services.chapa.base_url', 'https://api.chapa.co/v1');
-        $this->secretKey = env('CHAPA_SECRET_KEY');
+        $this->secretKey = config('services.chapa.secret_key', env('CHAPA_SECRET_KEY'));
     }
 
     public function initializePayment(array $data)

@@ -19,15 +19,33 @@ class UserBalanceController extends Controller
      * Returns balance summary + transaction history + pending withdrawals.
      * Format mirrors InsuranceController::balance() for consistency.
      */
-    public function index()
+    public function index(Request $request)
     {
         $user    = Auth::user();
         $ownerId = $user->registered_by ?? $user->id;
         $owner   = \App\Models\User::find($ownerId);
 
-        // ── Incoming: commissions paid by Etera ──────────────────────
+        // ── SQL aggregates for commissions (no full-table load) ──────
+        $commissionSummary = PaidUser::where('user_id', $ownerId)
+            ->selectRaw('SUM(amount) as total_earned')
+            ->selectRaw('SUM(CASE WHEN is_paid = 1 THEN amount ELSE 0 END) as total_paid')
+            ->selectRaw('SUM(CASE WHEN is_paid = 0 THEN amount ELSE 0 END) as total_pending')
+            ->first();
+
+        // ── SQL aggregates for invoices (garage only) ────────────────
+        $invoiceSummary = (object) ['total' => 0, 'paid' => 0, 'pending' => 0];
+        if (in_array($user->role, ['garage', 'business_owner'])) {
+            $invoiceSummary = ProformaInvoice::whereHas('proforma', fn($q) => $q->where('poster_id', $ownerId))
+                ->selectRaw('SUM(total_amount) as total')
+                ->selectRaw('SUM(CASE WHEN is_paid = 1 THEN total_amount ELSE 0 END) as paid')
+                ->selectRaw('SUM(CASE WHEN is_paid = 0 THEN total_amount ELSE 0 END) as pending')
+                ->first() ?? $invoiceSummary;
+        }
+
+        // ── Paginated recent transactions (commissions + invoices combined) ──
         $commissions = PaidUser::where('user_id', $ownerId)
-            ->orderBy('created_at', 'desc')
+            ->orderByDesc('created_at')
+            ->take(50)
             ->get()
             ->map(fn ($p) => [
                 'date'      => $p->created_at->toIso8601String(),
@@ -38,12 +56,12 @@ class UserBalanceController extends Controller
                 'flow'      => 'in',
             ]);
 
-        // ── Outgoing: invoices charged to garage (not shop) ──────────
         $invoices = collect();
-        if ($user->role === 'garage') {
+        if (in_array($user->role, ['garage', 'business_owner'])) {
             $proformaIds = Proforma::where('poster_id', $ownerId)->pluck('id');
             $invoices = ProformaInvoice::whereIn('proforma_id', $proformaIds)
-                ->orderBy('created_at', 'desc')
+                ->orderByDesc('created_at')
+                ->take(50)
                 ->get()
                 ->map(fn ($inv) => [
                     'date'      => $inv->created_at->toIso8601String(),
@@ -55,11 +73,12 @@ class UserBalanceController extends Controller
                 ]);
         }
 
-        $transactions = $commissions->merge($invoices)->sortByDesc('date')->values();
+        $transactions = $commissions->merge($invoices)->sortByDesc('date')->values()->take(50);
 
-        // ── Pending withdrawal requests ───────────────────────────────
+        // ── Pending withdrawal requests (limited) ─────────────────────
         $withdrawals = WithdrawalRequest::where('from', $ownerId)
-            ->orderBy('created_at', 'desc')
+            ->orderByDesc('created_at')
+            ->take(20)
             ->get()
             ->map(fn ($w) => [
                 'id'             => $w->id,
@@ -75,12 +94,12 @@ class UserBalanceController extends Controller
             'data'    => [
                 'balance'             => (float) ($owner->balance ?? 0),
                 'summary'             => [
-                    'pending_from_etera'      => $commissions->where('is_paid', false)->sum('amount'),
-                    'paid_from_etera'         => $commissions->where('is_paid', true)->sum('amount'),
-                    'total_earned_from_etera' => $commissions->sum('amount'),
-                    'pending_to_etera'        => $invoices->where('is_paid', false)->sum('amount'),
-                    'paid_to_etera'           => $invoices->where('is_paid', true)->sum('amount'),
-                    'total_paid_to_etera'     => $invoices->sum('amount'),
+                    'pending_from_etera'      => (float) ($commissionSummary->total_pending ?? 0),
+                    'paid_from_etera'         => (float) ($commissionSummary->total_paid ?? 0),
+                    'total_earned_from_etera' => (float) ($commissionSummary->total_earned ?? 0),
+                    'pending_to_etera'        => (float) ($invoiceSummary->pending ?? 0),
+                    'paid_to_etera'           => (float) ($invoiceSummary->paid ?? 0),
+                    'total_paid_to_etera'     => (float) ($invoiceSummary->total ?? 0),
                 ],
                 'transactions'        => $transactions,
                 'withdrawal_requests' => $withdrawals,

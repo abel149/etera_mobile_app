@@ -23,6 +23,13 @@ class ProformaClosingService
         try {
             DB::beginTransaction();
 
+            // Lock to prevent concurrent close/complete race
+            $proforma = Proforma::where('id', $proforma->id)->lockForUpdate()->first();
+            if (!$proforma || in_array($proforma->status, ['closed', 'completed', 'payment collected'])) {
+                DB::rollBack();
+                return ['success' => true, 'message' => 'Proforma already finalized', 'proforma' => $proforma];
+            }
+
             // Update proforma status
             $proforma->update(['status' => 'closed']);
 
@@ -32,13 +39,12 @@ class ProformaClosingService
             // Clear any open Partial broadcast records for this proforma
             Partial::where('proforma_id', $proforma->id)->delete();
 
-            // Send notification to admin
-            $this->sendProformaClosedNotification($proforma);
-
-            // Log the action
             Log::info("Proforma {$proforma->id} closed manually by user {$userId}");
 
             DB::commit();
+
+            // Send notification after commit (non-critical)
+            $this->sendProformaClosedNotification($proforma);
 
             return [
                 'success' => true,
@@ -62,14 +68,20 @@ class ProformaClosingService
         try {
             DB::beginTransaction();
 
+            // Lock to prevent concurrent status changes
+            $proforma = Proforma::where('id', $proforma->id)->lockForUpdate()->first();
+
             // Update proforma status
             $proforma->update(['status' => 'payment collected']);
+
+            // Mark all related invoices as paid
+            \App\Models\ProformaInvoice::where('proforma_id', $proforma->id)
+                ->where('is_paid', false)
+                ->update(['is_paid' => true]);
 
             // Clear inbox records
             $proforma->inboxes()->delete();
 
-
-            // Log the action
             Log::info("Proforma {$proforma->id} Paid manually by user {$userId}");
 
             DB::commit();

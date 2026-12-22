@@ -85,25 +85,28 @@ class BillingService
               ->orWhere('registered_by', $owner->id);
         })->pluck('id');
 
-        // Unpaid, not-yet-billed invoices charged in this period (by charge time)
-        $invoices = ProformaInvoice::forAccount($accountIds)
-            ->billable()
-            ->whereBetween('created_at', [
-                $periodStart->copy()->startOfDay(),
-                $periodEnd->copy()->endOfDay(),
-            ])
-            ->get(['id', 'total_amount']);
+        // Everything inside one transaction to prevent double-billing race
+        return DB::transaction(function () use ($owner, $plan, $periodStart, $periodEnd, $accountIds) {
 
-        if ($invoices->isEmpty()) {
-            return null; // nothing to bill
-        }
+            // Lock the billable invoices (SELECT … FOR UPDATE) so a concurrent
+            // run cannot claim the same rows.
+            $invoices = ProformaInvoice::forAccount($accountIds)
+                ->billable()
+                ->whereBetween('created_at', [
+                    $periodStart->copy()->startOfDay(),
+                    $periodEnd->copy()->endOfDay(),
+                ])
+                ->lockForUpdate()
+                ->get(['id', 'total_amount']);
 
-        $subtotal   = $invoices->sum(fn($inv) => (float) $inv->total_amount / (1 + self::VAT_RATE));
-        $vatAmount  = $invoices->sum(fn($inv) => (float) $inv->total_amount) - $subtotal;
-        $totalAmount = $subtotal + $vatAmount;
+            if ($invoices->isEmpty()) {
+                return null;
+            }
 
-        DB::beginTransaction();
-        try {
+            $totalAmount = $invoices->sum(fn($inv) => (float) $inv->total_amount);
+            $subtotal    = $totalAmount / (1 + self::VAT_RATE);
+            $vatAmount   = $totalAmount - $subtotal;
+
             $statement = BillingStatement::create([
                 'owner_id'       => $owner->id,
                 'period_type'    => $plan,
@@ -116,19 +119,14 @@ class BillingService
                 'status'         => 'pending',
             ]);
 
+            // Stamp each invoice with the statement_id atomically
             ProformaInvoice::whereIn('id', $invoices->pluck('id'))
                 ->update(['statement_id' => $statement->id]);
 
-            DB::commit();
-            $owner->notify(new \App\Notifications\BillingStatementGenerated($statement));
-            Log::info("BillingService: statement {$statement->sku} created for owner {$owner->id}");
             return $statement;
+        });
 
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            Log::error("BillingService: failed to create statement for owner {$owner->id}", ['error' => $e->getMessage()]);
-            return null;
-        }
+
     }
 
     /**
@@ -141,13 +139,19 @@ class BillingService
         $generated = 0;
 
         User::where('billing_plan', $plan)
-            ->whereIn('role', ['garage', 'business_owner', 'others', 'individual'])
+            ->whereIn('role', ['garage', 'business_owner', 'others', 'individual', 'insurance'])
             ->where('approved', true)
             ->chunkById(200, function ($owners) use ($plan, $period, &$generated) {
                 foreach ($owners as $owner) {
-                    $stmt = $this->generateStatement($owner, $plan, $period['start'], $period['end']);
-                    if ($stmt && $stmt->wasRecentlyCreated) {
-                        $generated++;
+                    try {
+                        $stmt = $this->generateStatement($owner, $plan, $period['start'], $period['end']);
+                        if ($stmt) {
+                            $generated++;
+                            // Notify after commit — non-critical
+                            $owner->notify(new \App\Notifications\BillingStatementGenerated($stmt));
+                        }
+                    } catch (\Throwable $e) {
+                        Log::error("BillingService: statement failed for owner {$owner->id}", ['error' => $e->getMessage()]);
                     }
                 }
             });
