@@ -17,6 +17,7 @@ class _GarageBillingScreenState extends State<GarageBillingScreen> {
   String? _error;
   String _plan = 'per_invoice';
   Map<String, dynamic>? _currentPeriod;
+  Map<String, dynamic>? _earnings;
   List<Map<String, dynamic>> _statements = [];
   List<Map<String, dynamic>> _recentInvoices = [];
   bool _updatingPlan = false;
@@ -51,6 +52,10 @@ class _GarageBillingScreenState extends State<GarageBillingScreen> {
         _recentInvoices = rawInv is List
             ? rawInv.map((i) => Map<String, dynamic>.from(i as Map)).toList()
             : [];
+        final rawEarn = res['earnings'];
+        _earnings = rawEarn is Map
+            ? Map<String, dynamic>.from(rawEarn)
+            : null;
       });
     } else {
       setState(() {
@@ -254,6 +259,22 @@ class _GarageBillingScreenState extends State<GarageBillingScreen> {
                                 Theme.of(context).textTheme.titleLarge),
                         const SizedBox(height: 12),
                         _CurrentPeriodCard(data: _currentPeriod!),
+                        const SizedBox(height: 24),
+                      ],
+                      if (_earnings != null &&
+                          ((_earnings!['count'] as num?) ?? 0) > 0) ...[
+                        Text('Earnings from Etera',
+                            style:
+                                Theme.of(context).textTheme.titleLarge),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Commissions earned by your account.',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: EteraTheme.textMuted),
+                        ),
+                        const SizedBox(height: 12),
+                        _EarningsCard(earnings: _earnings!),
                         const SizedBox(height: 24),
                       ],
                       Text('Billing Statements',
@@ -799,5 +820,112 @@ class _ProformaInvoiceCard extends StatelessWidget {
               fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
               color: bold ? EteraTheme.green : EteraTheme.textPrimary)),
     ]);
+  }
+}
+
+// ─── Earnings card (commissions from Etera) ───────────────────────
+class _EarningsCard extends StatelessWidget {
+  final Map<String, dynamic> earnings;
+  const _EarningsCard({required this.earnings});
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = (earnings['pending_amount'] ?? 0).toDouble();
+    final paid = (earnings['paid_amount'] ?? 0).toDouble();
+    final total = (earnings['total_amount'] ?? 0).toDouble();
+    final rawRecent = earnings['recent'];
+    final recent = rawRecent is List
+        ? rawRecent.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
+
+    return EteraCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: _stat('Pending', '${pending.toStringAsFixed(2)} Br')),
+          Expanded(child: _stat('Paid', '${paid.toStringAsFixed(2)} Br')),
+          Expanded(child: _stat('Total', '${total.toStringAsFixed(2)} Br', highlight: true)),
+        ]),
+        if (recent.isNotEmpty) ...[
+          const Divider(height: 24),
+          ...recent.map((e) => _EarningRow(earning: e)),
+        ],
+      ]),
+    );
+  }
+
+  Widget _stat(String label, String value, {bool highlight = false}) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted)),
+      const SizedBox(height: 2),
+      Text(value, style: TextStyle(
+          fontSize: 14, fontWeight: FontWeight.w700,
+          color: highlight ? EteraTheme.green : EteraTheme.textPrimary)),
+    ]);
+  }
+}
+
+class _EarningRow extends StatelessWidget {
+  final Map<String, dynamic> earning;
+  const _EarningRow({required this.earning});
+
+  @override
+  Widget build(BuildContext context) {
+    final brand = earning['brand']?.toString() ?? '';
+    final model = earning['car_model']?.toString() ?? '';
+    final file = earning['file_number']?.toString() ?? '';
+    final amount = (earning['amount'] ?? 0).toDouble();
+    final isPaid = earning['is_paid'] == true;
+    final earnedBy = earning['earned_by']?.toString() ?? '';
+    final earnedByRole = earning['earned_by_role']?.toString() ?? '';
+    final date = earning['created_at']?.toString() ?? '';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              brand.isNotEmpty
+                  ? '$brand${model.isNotEmpty ? ' · $model' : ''}'
+                  : (file.isNotEmpty ? 'File #$file' : 'Commission'),
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+            if (file.isNotEmpty && brand.isNotEmpty)
+              Text('File #$file',
+                  style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted)),
+            if (earnedBy.isNotEmpty)
+              Text(
+                earnedByRole == 'employee'
+                    ? 'by $earnedBy (employee)'
+                    : 'by $earnedBy',
+                style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted),
+              ),
+            if (date.isNotEmpty)
+              Text(date.substring(0, 10),
+                  style: const TextStyle(fontSize: 11, color: EteraTheme.textMuted)),
+          ]),
+        ),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text('${amount.toStringAsFixed(2)} Br',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: isPaid
+                  ? EteraTheme.green.withValues(alpha: 0.12)
+                  : Colors.orange.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              isPaid ? 'Paid' : 'Pending',
+              style: TextStyle(
+                  fontSize: 10, fontWeight: FontWeight.w600,
+                  color: isPaid ? EteraTheme.green : Colors.orange),
+            ),
+          ),
+        ]),
+      ]),
+    );
   }
 }

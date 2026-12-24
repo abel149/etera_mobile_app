@@ -159,8 +159,6 @@ class ApiConfig {
       '$baseUrl/garage/proformas/$id/apply';
   static const String garageMyFiles = '$baseUrl/garage/my-files';
   static String garageMyFileDetail(int id) => '$baseUrl/garage/my-files/$id';
-  static const String garageBalance = '$baseUrl/garage/balance';
-  static const String garageWithdraw = '$baseUrl/garage/withdraw';
   static const String garageReceivedProformas =
       '$baseUrl/garage/received-proformas';
   static const String registerDeviceToken = '$baseUrl/device-token';

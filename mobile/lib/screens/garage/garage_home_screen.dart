@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../providers/auth_provider.dart';
 import 'garage_applications_tab.dart';
-import 'garage_balance_tab.dart';
 import 'garage_billing_screen.dart';
 import 'garage_dashboard_tab.dart';
 import 'garage_employees_screen.dart';
@@ -51,7 +50,6 @@ class _GarageHomeScreenState extends State<GarageHomeScreen> {
       GarageInboxTab(refreshTrigger: _refreshNotifier),
       GarageApplicationsTab(refreshTrigger: _refreshNotifier),
       GarageFilesTab(refreshTrigger: _refreshNotifier),
-      const GarageBalanceTab(),
     ];
 
     // Show FAB on Dashboard (tab 0) and Files (tab 3)
@@ -193,11 +191,6 @@ class _GarageHomeScreenState extends State<GarageHomeScreen> {
             icon: Icon(Icons.folder_outlined),
             activeIcon: Icon(Icons.folder),
             label: 'Files',
-          ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            activeIcon: Icon(Icons.account_balance_wallet),
-            label: 'Balance',
           ),
         ],
       ),

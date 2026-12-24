@@ -9,24 +9,6 @@ class GarageService {
     return ApiService.get(ApiConfig.garageDashboard, withAuth: true);
   }
 
-  // ─── Balance ──────────────────────────────────────────────────
-  static Future<Map<String, dynamic>> getBalance() async {
-    return ApiService.get(ApiConfig.garageBalance, withAuth: true);
-  }
-
-  // ─── Submit withdrawal ────────────────────────────────────────
-  static Future<Map<String, dynamic>> submitWithdrawal({
-    required double amount,
-    required String bankName,
-    required String accountNumber,
-  }) async {
-    return ApiService.post(
-      ApiConfig.garageWithdraw,
-      {'amount': amount, 'bank_name': bankName, 'account_number': accountNumber},
-      withAuth: true,
-    );
-  }
-
   // ─── Inbox ────────────────────────────────────────────────────
   static Future<({List<Map<String, dynamic>> items, String? error})>
       getInbox() async {

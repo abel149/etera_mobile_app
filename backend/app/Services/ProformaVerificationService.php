@@ -48,7 +48,7 @@ class ProformaVerificationService
 
         // Invoices are born paid only for per_invoice accounts
         $billingOwner = $proforma->poster && $proforma->poster->registered_by
-            ? User::find($proforma->poster->registered_by)
+            ? (User::find($proforma->poster->registered_by) ?? $proforma->poster)
             : $proforma->poster;
         $bornPaid = ($billingOwner->billing_plan ?? 'per_invoice') === 'per_invoice';
 
@@ -213,7 +213,7 @@ class ProformaVerificationService
         // -------------------
         // OTHERS/BUSINESS-OWNER COMMISSION (ALL TYPES EXCEPT INSURANCE)
         // -------------------
-        if ($type !== 'insurance' && $proforma->poster && in_array($proforma->poster->role, ['others', 'individual', 'garage']) && $othersPay > 0) {
+        if ($type !== 'insurance' && $proforma->poster && in_array($billingOwner->role ?? $proforma->poster->role, ['others', 'individual', 'garage']) && $othersPay > 0) {
             $this->createCommissionRecord($proforma->poster, $othersPay, $proforma, null, 'Others commission');
         }
         // -------------------
@@ -262,10 +262,12 @@ class ProformaVerificationService
             ->where('type', 'invoice')
             ->exists();
 
-        if ($invoiceTotal > 0 && $proforma->poster && !$alreadyDebited) {
-            // WalletService convention: negative = debit, positive = credit
+        if ($invoiceTotal > 0 && $billingOwner && !$alreadyDebited) {
+            // WalletService convention: negative = debit, positive = credit.
+            // Debits land on the company account (owner), not the employee
+            // who posted the proforma — attribution stays via poster_id.
             app(WalletService::class)->processTransaction(
-                $proforma->poster,
+                $billingOwner,
                 -$invoiceTotal,     // NEGATIVE — customer is charged
                 'invoice',
                 'Invoice for Proforma #' . $proforma->id,
@@ -273,6 +275,7 @@ class ProformaVerificationService
             );
             Log::info('Invoice wallet transaction processed for poster', [
                 'poster_id' => $proforma->poster->id,
+                'billed_to' => $billingOwner->id,
                 'total' => $invoiceTotal,
             ]);
         }
@@ -347,10 +350,18 @@ class ProformaVerificationService
     private function createCommissionRecord(User $user, float $amount, Proforma $proforma, ?ProformaApplication $app, string $description)
     {
         try {
+            // Commissions land on the company account: when an employee did
+            // the work the money is paid to their owner. Attribution to the
+            // actual earner stays via application_id -> applicationBy.
+            $payee = $user;
+            if ($user->registered_by) {
+                $payee = User::find($user->registered_by) ?? $user;
+            }
+
             // 0. Idempotency guard: never create the same commission twice.
             // verify() can run more than once per proforma (re-approval), and
             // duplicated PaidUser rows inflate balances and analytics totals.
-            $alreadyExists = PaidUser::where('user_id', $user->id)
+            $alreadyExists = PaidUser::where('user_id', $payee->id)
                 ->where('proforma_id', $proforma->id)
                 ->when(
                     $app,
@@ -361,7 +372,8 @@ class ProformaVerificationService
 
             if ($alreadyExists) {
                 Log::info("Skipped duplicate {$description}", [
-                    'user_id' => $user->id,
+                    'user_id' => $payee->id,
+                    'earner_id' => $user->id,
                     'proforma_id' => $proforma->id,
                     'application_id' => $app->id ?? null,
                 ]);
@@ -370,7 +382,7 @@ class ProformaVerificationService
 
             // 1. Create PaidUser record (tracks payment status)
             $paid = PaidUser::create([
-                'user_id' => $user->id,
+                'user_id' => $payee->id,
                 'proforma_id' => $proforma->id,
                 'application_id' => $app->id ?? null,
                 'amount' => $amount,  // Always positive
@@ -380,14 +392,15 @@ class ProformaVerificationService
             ]);
 
             Log::info("PaidUser created for {$description}", [
-                'user_id' => $user->id,
+                'user_id' => $payee->id,
+                'earner_id' => $user->id,
                 'amount' => $amount,
                 'paiduser_id' => $paid->id
             ]);
 
             // 2. User Transaction: Commission is CREDIT (positive = money they earned)
             app(WalletService::class)->processTransaction(
-                $user,
+                $payee,
                 $amount,   // POSITIVE — credit to their wallet
                 'commission',
                 "{$description} for Proforma #{$proforma->id}",
@@ -395,7 +408,8 @@ class ProformaVerificationService
             );
 
             Log::info("Commission (credit) transaction for user", [
-                'user_id' => $user->id,
+                'user_id' => $payee->id,
+                'earner_id' => $user->id,
                 'amount' => $amount
             ]);
 

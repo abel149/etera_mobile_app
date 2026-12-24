@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BillingStatement;
+use App\Models\PaidUser;
 use App\Models\ProformaInvoice;
 use App\Models\User;
 use App\Services\BillingService;
@@ -41,12 +42,44 @@ class BillingController extends Controller
             ->get()
             ->map(fn($inv) => $this->formatInvoice($inv));
 
+        // Earnings from Etera (commissions). PaidUser rows always land on the
+        // owner account even when an employee did the work — attribution is
+        // kept via application -> applicationBy.
+        $earningsAgg = PaidUser::where('user_id', $ownerId)
+            ->where(fn($q) => $q->whereNull('status')->orWhere('status', '!=', 'rejected'))
+            ->selectRaw(
+                'COUNT(*) as total_count, ' .
+                'COALESCE(SUM(amount),0) as total_amount, ' .
+                'COALESCE(SUM(CASE WHEN is_paid = 1 THEN amount ELSE 0 END),0) as paid_amount, ' .
+                'COALESCE(SUM(CASE WHEN is_paid = 0 OR is_paid IS NULL THEN amount ELSE 0 END),0) as pending_amount'
+            )
+            ->first();
+
+        $recentEarnings = PaidUser::with([
+                'proforma.brand',
+                'proforma.poster',
+                'application.applicationBy',
+            ])
+            ->where('user_id', $ownerId)
+            ->where(fn($q) => $q->whereNull('status')->orWhere('status', '!=', 'rejected'))
+            ->orderByDesc('created_at')
+            ->take(10)
+            ->get()
+            ->map(fn($p) => $this->formatEarning($p));
+
         return response()->json([
             'success'          => true,
             'billing_plan'     => $owner->billing_plan ?? 'per_invoice',
             'current_period'   => $summary,
             'statements'       => $statements,
             'recent_invoices'  => $recentInvoices,
+            'earnings'         => [
+                'pending_amount' => (float) $earningsAgg->pending_amount,
+                'paid_amount'    => (float) $earningsAgg->paid_amount,
+                'total_amount'   => (float) $earningsAgg->total_amount,
+                'count'          => (int) $earningsAgg->total_count,
+                'recent'         => $recentEarnings,
+            ],
         ]);
     }
 
@@ -283,6 +316,24 @@ class BillingController extends Controller
             'created_at'   => $inv->created_at->toDateTimeString(),
             // Chapa-ready: checkout_url populated when payment integration is added
             'checkout_url' => null,
+        ];
+    }
+
+    private function formatEarning(PaidUser $p): array
+    {
+        $earner = $p->application?->applicationBy ?? $p->proforma?->poster;
+
+        return [
+            'proforma_id'    => $p->proforma_id,
+            'file_number'    => $p->proforma->file_number ?? null,
+            'brand'          => $p->proforma->brand->name ?? null,
+            'car_model'      => $p->proforma->model ?? null,
+            'amount'         => (float) $p->amount,
+            'is_paid'        => (bool) $p->is_paid,
+            'paid_at'        => $p->paid_at?->toDateTimeString(),
+            'earned_by'      => $earner->name ?? null,
+            'earned_by_role' => $earner->role ?? null,
+            'created_at'     => $p->created_at->toDateTimeString(),
         ];
     }
 }

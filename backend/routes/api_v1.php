@@ -278,9 +278,6 @@ Route::middleware(['auth:sanctum', 'role:garage,employee'])->prefix('garage')->g
     Route::post('/proformas/{id}/request-close',      [GarageController::class, 'requestClose']);
     Route::get('/received-proformas',                 [GarageController::class, 'receivedProformas']);
 
-    // Balance & Withdrawals
-    Route::get('/balance', [UserBalanceController::class, 'index']);
-
     // Owner-only: employee management + billing (employees cannot access)
     Route::middleware('not.employee')->group(function () {
         Route::get('/employees',                          [GarageController::class, 'listEmployees']);
