@@ -154,6 +154,7 @@ class ApiConfig {
   static const String garageDashboard = '$baseUrl/garage/dashboard';
   static const String garageInbox = '$baseUrl/garage/inbox';
   static const String garageMyApplications = '$baseUrl/garage/my-applications';
+  static const String garageProformas = '$baseUrl/garage/proformas';
   static String garageProformaDetail(int id) => '$baseUrl/garage/proformas/$id';
   static String garageApplyProforma(int id) =>
       '$baseUrl/garage/proformas/$id/apply';

@@ -15,6 +15,30 @@ class SendProformaPublishedEmail
     public function handle(ProformaPublished $event): void
     {
         $proforma = $event->proforma;
+        $isTest   = $proforma->poster ? ($proforma->poster->is_test ?? false) : false;
+
+        // Files that need garage bids go to every approved garage (inbox + in-app
+        // notification). Independent of the shop email setting and brand.
+        if ($proforma->isGarageOnlyInsurance() || $proforma->isShopGarageInsurance()) {
+            try {
+                $garages = \App\Models\User::where('role', 'garage')
+                    ->where('approved', true)
+                    ->where(fn($q) => $isTest
+                        ? $q->where('is_test', true)
+                        : $q->where('is_test', false)->orWhereNull('is_test'))
+                    ->get(['id', 'role']);
+
+                app(\App\Services\InboxNotificationService::class)
+                    ->distribute($proforma, $garages, 'admin');
+            } catch (\Throwable $e) {
+                Log::warning('Failed to distribute proforma to garages', ['proforma_id' => $proforma->id, 'error' => $e->getMessage()]);
+            }
+        }
+
+        // Garage-only files never go to shops
+        if ($proforma->isGarageOnlyInsurance()) {
+            return;
+        }
 
         // Must have a brand to notify relevant shops
         if (!$proforma->car_brand_id) {
@@ -25,7 +49,6 @@ class SendProformaPublishedEmail
             return;
         }
 
-        $isTest  = $proforma->poster ? ($proforma->poster->is_test ?? false) : false;
         $subject = 'Proforma #' . $proforma->file_number . ' Published';
 
         // Notify shops (brand-filtered + is_test matched)

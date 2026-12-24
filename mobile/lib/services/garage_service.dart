@@ -34,6 +34,10 @@ class GarageService {
     );
   }
 
+  // ─── Browse open proformas (paginated) ───────────────────────
+  static Future<Map<String, dynamic>> getProformas({int page = 1}) =>
+      ApiService.get('${ApiConfig.garageProformas}?page=$page', withAuth: true);
+
   // ─── Proforma detail (from inbox) ────────────────────────────
   static Future<Map<String, dynamic>> getProformaDetail(int id) async {
     return ApiService.get(ApiConfig.garageProformaDetail(id), withAuth: true);

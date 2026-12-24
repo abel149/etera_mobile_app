@@ -51,6 +51,13 @@ class GarageController extends Controller
             ->all();
     }
 
+    /** The logged-in account's own inbox rows, limited to files still open for bids. */
+    private function openInbox()
+    {
+        return Inbox::where('user_id', $this->personalId())
+            ->whereIn('proforma_id', Proforma::select('id')->whereIn('status', ['pending', 'opened', 'published']));
+    }
+
     public function dashboard()
     {
         $ownerId = $this->getOwnerId();
@@ -61,8 +68,8 @@ class GarageController extends Controller
             ->where('application_by', $this->personalId())
             ->get();
 
-        // Inbox is a shared company feed (proformas available to bid on)
-        $inboxCount = Inbox::where('user_id', $ownerId)->count();
+        // Own inbox (owner and each employee have separate inbox rows)
+        $inboxCount = $this->openInbox()->count();
 
         return response()->json([
             'success' => true,
@@ -92,21 +99,64 @@ class GarageController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $applications->map(fn($app) => [
-                'application_id' => $app->id,
-                'amount'         => (float) $app->amount,
-                'discount'       => (float) ($app->discount ?? 0),
-                'submitted_at'   => $app->created_at?->toIso8601String(),
-                'proforma'       => $app->proforma ? new ProformaResource($app->proforma) : null,
+            'data'    => $applications->map(function ($app) {
+                $encrypted = (bool) $app->amount_is_encrypted;
+                $proforma  = $app->proforma;
+
+                return [
+                    'application_id'      => $app->id,
+                    'amount_is_encrypted' => $encrypted,
+                    'amount'              => $encrypted ? null : (float) $app->amount,
+                    'discount'            => (float) ($app->discount ?? 0),
+                    'submitted_at'        => $app->created_at?->toIso8601String(),
+                    'proforma'            => $proforma ? new ProformaResource($proforma) : null,
+                    'parts_count'         => $proforma ? $proforma->parts->count() : 0,
+                    'parts'               => $proforma ? PartResource::collection($proforma->parts) : [],
+                ];
+            }),
+        ]);
+    }
+
+    /**
+     * Browse: proformas open for garage bids that this garage has not bid on yet.
+     * Open = published/opened, or pending but sent directly to this garage's inbox.
+     */
+    public function proformas()
+    {
+        $ownerId    = $this->personalId(); // own inbox rows (employees are separate accounts)
+        $companyIds = $this->companyIds();
+
+        $proformas = Proforma::with('brand')
+            ->withCount('parts')
+            ->where('required_number_of_garages', '>', 0)
+            ->where(function ($q) use ($ownerId) {
+                $q->whereIn('status', ['published', 'opened'])
+                  ->orWhere(function ($p) use ($ownerId) {
+                      $p->where('status', 'pending')
+                        ->whereIn('id', DB::table('inboxes')->select('proforma_id')->where('user_id', $ownerId));
+                  });
+            })
+            ->whereNotIn('id', ProformaApplication::select('proforma_id')->whereIn('application_by', $companyIds))
+            ->orderByDesc('created_at')
+            ->paginate(15);
+
+        return response()->json([
+            'success'    => true,
+            'data'       => $proformas->map(fn($p) => (new ProformaResource($p))->resolve() + [
+                'parts_count' => $p->parts_count,
             ]),
+            'pagination' => [
+                'current_page' => $proformas->currentPage(),
+                'last_page'    => $proformas->lastPage(),
+                'per_page'     => $proformas->perPage(),
+                'total'        => $proformas->total(),
+            ],
         ]);
     }
 
     public function inbox()
     {
-        $ownerId = $this->getOwnerId();
-
-        $inboxItems = Inbox::where('user_id', $ownerId)
+        $inboxItems = $this->openInbox()
             ->with(['proforma.brand', 'proforma.parts'])
             ->orderBy('created_at', 'desc')
             ->get();
@@ -124,8 +174,6 @@ class GarageController extends Controller
 
     public function proformaDetail($id)
     {
-        $ownerId = $this->getOwnerId();
-
         $proforma = Proforma::with(['brand', 'parts'])
             ->whereIn('status', ['pending', 'opened', 'published'])
             ->find($id);
@@ -134,7 +182,7 @@ class GarageController extends Controller
             return response()->json(['success' => false, 'message' => 'Proforma not found'], 404);
         }
 
-        Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
+        // Viewing never removes the inbox row; it is removed only when the garage applies.
 
         // Company-wide: if anyone from this garage already applied, show as applied
         $alreadyApplied = ProformaApplication::whereIn('application_by', $this->companyIds())
@@ -244,7 +292,8 @@ class GarageController extends Controller
                 ]);
             }
 
-            Inbox::where('user_id', $ownerId)->where('proforma_id', $proforma->id)->delete();
+            // One bid per garage: the file leaves the inbox of the owner and all employees.
+            DB::table('inboxes')->where('proforma_id', $proforma->id)->whereIn('user_id', $this->companyIds())->delete();
 
             // Notify poster of application progress (status only — no prices;
             // prices stay hidden until admin sends results).

@@ -268,6 +268,7 @@ Route::middleware(['auth:sanctum', 'role:garage,employee'])->prefix('garage')->g
 
     // Applications (proformas garage bids on)
     Route::get('/my-applications',                    [GarageController::class, 'myApplications']);
+    Route::get('/proformas',                          [GarageController::class, 'proformas']);
     Route::get('/proformas/{id}',                     [GarageController::class, 'proformaDetail']);
     Route::post('/proformas/{id}/apply',              [GarageController::class, 'applyProforma']);
 

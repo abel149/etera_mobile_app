@@ -109,6 +109,7 @@ class InsuranceController extends Controller
             'year'                  => ['required', 'regex:/^(#N\/A|19\d{2}|20\d{2})$/'],
             'chassis_number'        => ['nullable', 'string'],
             'insured'               => ['nullable', 'boolean'],
+            'proforma_type'         => ['nullable', 'in:insurance_standard,insurance_shop_only,insurance_garage_only,insurance_shop_garage'],
             'number_of_proformas'   => ['nullable', 'integer', 'min:-1', 'max:5'],
             'number_of_spare_parts' => ['nullable', 'integer', 'min:1', 'max:10'],
             'number_of_garages'     => ['nullable', 'integer', 'min:0', 'max:10'],
@@ -129,6 +130,21 @@ class InsuranceController extends Controller
         ]);
 
         $isEteraChereta = (int) ($validated['number_of_proformas'] ?? 3) === -1;
+        $reqShopsInput  = $validated['number_of_spare_parts'] ?? $validated['number_of_proformas'] ?? 3;
+        $reqGaragesIn   = (int) ($validated['number_of_garages'] ?? 0);
+
+        // Every insurance file carries a type. If the client did not send one, derive it.
+        // Etera Chereta files stay untyped so they keep Etera-Chereta billing.
+        $proformaType = $validated['proforma_type']
+            ?? ($reqGaragesIn > 0
+                ? (isset($validated['number_of_spare_parts']) ? 'insurance_shop_garage' : 'insurance_garage_only')
+                : 'insurance_standard');
+        $persistedType = $isEteraChereta ? null : $proformaType;
+        $isGarageOnly  = $persistedType === 'insurance_garage_only';
+        $isShopOnly    = $persistedType === 'insurance_shop_only';
+
+        $timerMinutes   = null;
+        $timerExpiresAt = null;
 
         if ($isEteraChereta) {
             $eteraHours      = (int) ($validated['etera_chereta_hours'] ?? 24);
@@ -136,11 +152,18 @@ class InsuranceController extends Controller
             $requiredShops   = 0;
             $requiredGarages = 0;
             $timerExpiresAt  = now()->addMinutes($timerMinutes);
+        } elseif ($isGarageOnly) {
+            $requiredShops   = 0;
+            $requiredGarages = max(1, $reqGaragesIn);
+        } elseif ($isShopOnly) {
+            $requiredShops   = $reqShopsInput;
+            $requiredGarages = 0;
+        } elseif ($persistedType === 'insurance_shop_garage') {
+            $requiredShops   = $reqShopsInput;
+            $requiredGarages = max(1, $reqGaragesIn);
         } else {
-            $requiredShops   = $validated['number_of_spare_parts'] ?? $validated['number_of_proformas'] ?? 3;
-            $requiredGarages = $validated['number_of_garages'] ?? 0;
-            $timerMinutes    = null;
-            $timerExpiresAt  = null;
+            $requiredShops   = $reqShopsInput;
+            $requiredGarages = $reqGaragesIn;
         }
 
         DB::beginTransaction();
@@ -159,6 +182,7 @@ class InsuranceController extends Controller
                 'year'                       => $validated['year'],
                 'model'                      => $validated['model'],
                 'insured'                    => $validated['insured'] ?? false,
+                'proforma_type'              => $persistedType,
                 'required_number_of_shops'   => $requiredShops,
                 'required_number_of_garages' => $requiredGarages,
                 'timer_duration'             => $timerMinutes,
@@ -178,14 +202,18 @@ class InsuranceController extends Controller
                 ]);
             }
 
-            // Direct inbox — shop partners
-            foreach ($validated['spare_part_partners'] ?? [] as $partnerId) {
-                Inbox::create(['proforma_id' => $proforma->id, 'user_id' => $partnerId]);
-            }
-
-            // Direct inbox — garage partners
-            foreach ($validated['garage_partners'] ?? [] as $partnerId) {
-                Inbox::create(['proforma_id' => $proforma->id, 'user_id' => $partnerId]);
+            // Direct inbox + in-app notification — chosen shop/garage partners.
+            // Garage-only files never go to shops; only partners of the right role.
+            $partnerIds = array_unique(array_merge(
+                $isGarageOnly ? [] : ($validated['spare_part_partners'] ?? []),
+                $isShopOnly ? [] : ($validated['garage_partners'] ?? [])
+            ));
+            if ($partnerIds) {
+                $partners = User::whereIn('id', $partnerIds)
+                    ->whereIn('role', $isGarageOnly ? ['garage'] : ($isShopOnly ? ['shop'] : ['shop', 'garage']))
+                    ->get();
+                app(\App\Services\InboxNotificationService::class)
+                    ->distribute($proforma, $partners, 'insurance');
             }
 
             // Voice note (base64)

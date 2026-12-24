@@ -120,9 +120,17 @@ class _ApplicationCard extends StatelessWidget {
     final year = proforma['year']?.toString() ?? '—';
     final status = proforma['status']?.toString() ?? '';
     final fileNum = proforma['file_number']?.toString() ?? '—';
+    final isEncrypted = item['amount_is_encrypted'] == true;
     final amount = (item['amount'] ?? 0).toDouble();
     final discount = (item['discount'] ?? 0).toDouble();
     final submittedAt = item['submitted_at']?.toString();
+    final customer = proforma['customer_name']?.toString() ?? '';
+    final plate = proforma['license_plate']?.toString() ?? '';
+    final chassis = proforma['chassis_number']?.toString() ?? '';
+    final carType = proforma['car_type']?.toString() ?? '';
+    final parts = (item['parts'] as List? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -164,13 +172,27 @@ class _ApplicationCard extends StatelessWidget {
                         style: TextStyle(
                             fontSize: 11, color: EteraTheme.textMuted)),
                     const SizedBox(height: 2),
-                    Text(
-                      '${amount.toStringAsFixed(2)} Br',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                          color: EteraTheme.green),
-                    ),
+                    if (isEncrypted)
+                      const Row(
+                        children: [
+                          Icon(Icons.lock_outline,
+                              size: 15, color: EteraTheme.textMuted),
+                          SizedBox(width: 4),
+                          Text('Price encrypted',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                  color: EteraTheme.textMuted)),
+                        ],
+                      )
+                    else
+                      Text(
+                        '${amount.toStringAsFixed(2)} Br',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                            color: EteraTheme.green),
+                      ),
                   ],
                 ),
                 if (discount > 0) ...[
@@ -199,11 +221,99 @@ class _ApplicationCard extends StatelessWidget {
                   ),
               ],
             ),
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 4),
+                dense: true,
+                title: Text(
+                  'Request details · ${parts.length} part${parts.length == 1 ? '' : 's'}',
+                  style: const TextStyle(
+                      fontSize: 12,
+                      color: EteraTheme.green,
+                      fontWeight: FontWeight.w600),
+                ),
+                children: [
+                  if (customer.isNotEmpty) _detail('Customer', customer),
+                  if (plate.isNotEmpty) _detail('Plate', plate),
+                  if (chassis.isNotEmpty) _detail('Chassis', chassis),
+                  if (carType.isNotEmpty) _detail('Car type', carType),
+                  if (parts.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Parts',
+                          style: TextStyle(
+                              fontSize: 11, color: EteraTheme.textMuted)),
+                    ),
+                    const SizedBox(height: 4),
+                    ...parts.map((p) {
+                      final extra = [
+                        p['number'],
+                        p['grade'],
+                        p['condition'],
+                        p['component'],
+                      ]
+                          .where((v) => v != null && v.toString().isNotEmpty)
+                          .join(' · ');
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(p['name']?.toString() ?? '—',
+                                      style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600)),
+                                  if (extra.isNotEmpty)
+                                    Text(extra,
+                                        style: const TextStyle(
+                                            fontSize: 11,
+                                            color: EteraTheme.textMuted)),
+                                ],
+                              ),
+                            ),
+                            Text('x${p['quantity'] ?? 1}',
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    color: EteraTheme.textMuted)),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
+
+  Widget _detail(String label, String value) => Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 72,
+              child: Text(label,
+                  style: const TextStyle(
+                      fontSize: 11, color: EteraTheme.textMuted)),
+            ),
+            Expanded(
+              child: Text(value,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w500)),
+            ),
+          ],
+        ),
+      );
 
   String _formatDate(String iso) {
     try {

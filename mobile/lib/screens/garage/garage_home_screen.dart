@@ -8,6 +8,7 @@ import 'garage_dashboard_tab.dart';
 import 'garage_employees_screen.dart';
 import 'garage_files_tab.dart';
 import 'garage_inbox_tab.dart';
+import 'garage_proformas_tab.dart';
 import '../../widgets/notification_bell.dart';
 
 class GarageHomeScreen extends StatefulWidget {
@@ -42,18 +43,22 @@ class _GarageHomeScreenState extends State<GarageHomeScreen> {
     final tabs = [
       GarageDashboardTab(
         onGoToInbox: () => _goToTab(1),
-        onGoToBids: () => _goToTab(2),
-        onGoToFiles: () => _goToTab(3),
+        onGoToBids: () => _goToTab(3),
+        onGoToFiles: () => _goToTab(4),
         refreshTrigger: _refreshNotifier,
         onInboxCountLoaded: _updateInboxCount,
       ),
       GarageInboxTab(refreshTrigger: _refreshNotifier),
+      GarageProformasTab(
+        refreshTrigger: _refreshNotifier,
+        onChanged: () => _refreshNotifier.value++,
+      ),
       GarageApplicationsTab(refreshTrigger: _refreshNotifier),
       GarageFilesTab(refreshTrigger: _refreshNotifier),
     ];
 
-    // Show FAB on Dashboard (tab 0) and Files (tab 3)
-    final showFab = _currentIndex == 0 || _currentIndex == 3;
+    // Show FAB on Dashboard (tab 0) and Files (tab 4)
+    final showFab = _currentIndex == 0 || _currentIndex == 4;
 
     return Scaffold(
       appBar: AppBar(
@@ -183,9 +188,14 @@ class _GarageHomeScreenState extends State<GarageHomeScreen> {
             label: 'Inbox',
           ),
           const BottomNavigationBarItem(
+            icon: Icon(Icons.description_outlined),
+            activeIcon: Icon(Icons.description),
+            label: 'Proformas',
+          ),
+          const BottomNavigationBarItem(
             icon: Icon(Icons.how_to_vote_outlined),
             activeIcon: Icon(Icons.how_to_vote),
-            label: 'Proformas',
+            label: 'My Bids',
           ),
           const BottomNavigationBarItem(
             icon: Icon(Icons.folder_outlined),
